@@ -104,7 +104,7 @@ export async function prepareFlip({ host, getView, dir, doStep, spread, isPdf })
   const [lo, hi] = side === 'right' ? [-180, 0] : [0, 180];
 
   layer.replaceChildren();
-  layer.style.perspective = Math.max(2200, region.h * 3.2) + 'px';
+  layer.style.perspective = 'none'; // flat projection: the page never swells or 'zooms' toward you, and strip edges line up exactly
   layer.style.perspectiveOrigin = `${hinge}px ${region.y + region.h / 2}px`;
   if (staticPiece) {
     const [sx, sw] = staticPiece;
@@ -115,28 +115,29 @@ export async function prepareFlip({ host, getView, dir, doStep, spread, isPdf })
 
   // strips
   const heavy = !isPdf && (before.clone.getElementsByTagName('*').length > 2500);
-  const N = heavy ? 5 : 9;
+  const N = heavy ? 5 : 7;
+  const OV = 1.5; // each strip overlaps the next a little so no gaps or hairlines show between them
   const sw = leafW / N;
   const strips = [];
-  let parent = layer;
   for (let i = 0; i < N; i++) {
+    // every strip sits directly in one shared 3D space (no nesting), positioned and
+    // rotated absolutely each frame — keeps edges continuous with no steps or jumps
     const s = el('div.flip-strip');
     Object.assign(s.style, {
-      width: sw + 1.5 + 'px', height: region.h + 'px',
-      top: (i === 0 ? region.y : 0) + 'px',
-      left: (i === 0 ? (side === 'right' ? hinge : hinge - sw) : side === 'right' ? sw : -sw) + 'px',
-      transformOrigin: side === 'right' ? 'left center' : 'right center',
+      width: sw + OV + 'px', height: region.h + 'px', top: region.y + 'px',
+      left: (side === 'right' ? hinge : hinge - sw) + 'px',
+      transformOrigin: side === 'right' ? '0px 50%' : `${sw}px 50%`,
     });
     const fx = side === 'right' ? hinge + i * sw : hinge - (i + 1) * sw;
     const bx = side === 'right' ? hinge - (i + 1) * sw : hinge + i * sw;
-    const fFace = el('div.flip-face', sliceOf(front, fx, region.y, sw + 1.5, region.h));
+    const fFace = el('div.flip-face', sliceOf(front, fx, region.y, sw + OV, region.h));
     // one page on screen: the back of the leaf is paper, with the printed side faintly showing through
-    const bFace = el('div.flip-face.back', back ? sliceOf(back, bx, region.y, sw + 1.5, region.h)
-      : [el('div.flip-paper', { style: { background: front.bg } }), el('div.flip-ghost', sliceOf(front, fx, region.y, sw + 1.5, region.h))]);
+    const bFace = el('div.flip-face.back', back ? sliceOf(back, bx - OV, region.y, sw + OV, region.h)
+      : [el('div.flip-paper', { style: { background: front.bg } }), el('div.flip-ghost', sliceOf(front, fx, region.y, sw + OV, region.h))]);
     const fShade = el('div.flip-shade'), bShade = el('div.flip-shade');
     fFace.append(fShade); bFace.append(bShade);
     s.append(fFace, bFace);
-    parent.append(s); parent = s;
+    layer.append(s);
     strips.push({ s, fShade, bShade });
   }
   // gloss along the curl on the front of the outer strips
@@ -147,19 +148,20 @@ export async function prepareFlip({ host, getView, dir, doStep, spread, isPdf })
     p = clamp(pr, 0, 1);
     const theta = thetaOf(p);
     const B = 62 * Math.pow(Math.sin(Math.PI * p), 0.85); // how much the paper bends
-    let prev = 0, x = hinge;
+    let X = 0, Z = 0, x = hinge;
+    const sgn = side === 'right' ? 1 : -1;
     const shades = [];
     for (let i = 0; i < N; i++) {
       const f = Math.pow(i / (N - 1), 1.35);
       const a = clamp(theta + motion * B * (f - 0.3), lo, hi);
-      strips[i].s.style.transform = `rotateY(${(a - prev).toFixed(2)}deg)`;
-      prev = a;
+      strips[i].s.style.transform = `translate3d(${X.toFixed(2)}px,0,${Z.toFixed(2)}px) rotateY(${a.toFixed(2)}deg)`;
+      X += sgn * sw * Math.cos(a * rad); Z += -sgn * sw * Math.sin(a * rad);
       const t = Math.abs(a) / 180; // 0 flat, 0.5 upright, 1 landed
       shades.push([0.5 * Math.pow(Math.sin(t * Math.PI / 2), 1.3), (back ? 0.42 : 0.18) * Math.cos(t * Math.PI / 2)]);
-      x += (side === 'right' ? 1 : -1) * sw * Math.cos(a * rad);
     }
+    x = hinge + X;
     // one page on screen: the turned leaf lifts away and fades instead of piling up beside the book
-    if (!spread) strips[0].s.style.opacity = fwd ? (p > 0.5 ? Math.max(0, 1 - (p - 0.5) / 0.42) : 1) : (p < 0.5 ? Math.min(1, p / 0.42) : 1);
+    if (!spread) layer.style.setProperty('--leaf-o',  fwd ? (p > 0.5 ? Math.max(0, 1 - (p - 0.5) / 0.42) : 1) : (p < 0.5 ? Math.min(1, p / 0.42) : 1));
     for (let i = 0; i < N; i++) {
       const [f0, b0] = shades[i], [f1, b1] = shades[Math.min(N - 1, i + 1)];
       const towardsEdge = side === 'right' ? 'to right' : 'to left';

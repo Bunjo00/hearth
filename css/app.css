@@ -486,3 +486,8 @@ html.dark .reader:not([data-scene-pos=behind]) .scene { opacity: .38; }
 .tts-label { min-width: 88px; }
 .voice-help ul { padding-left: 1.2em; } .voice-help li { margin: 6px 0; }
 .flip-ghost { position: absolute; inset: 0; opacity: .07; }
+/* "Behind the page": the paper turns faintly translucent so the scene glows through it */
+.reader[data-scene-pos=behind] .scene { opacity: .75; }
+.reader[data-scene-pos=behind] .r-view .fv-viewport:not(.turn-snap) { background: color-mix(in srgb, var(--page) 80%, transparent); backdrop-filter: blur(1.5px); }
+.reader[data-scene-pos=behind] .pv-viewport:not(.turn-snap) { background: transparent; }
+.flip-strip { opacity: var(--leaf-o, 1); }
