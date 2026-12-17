@@ -58,11 +58,20 @@ class Sound {
     this.nodes.forEach((n) => { try { n.stop?.(); } catch {} try { n.disconnect(); } catch {} }); this.nodes = [];
   }
   setVolume(v) { this.vol = v; if (this.master) this.master.gain.setTargetAtTime(v, this.ctx.currentTime, 0.2); }
+  /** Switch soundscape, fading the old one out first so changes are gentle. */
   play(id) {
+    if (id === this.current && (this.nodes.length || id === 'off')) return;
     this.current = id;
-    if (id === 'off') { this.stopAll(); return; }
-    this._init(); if (this.ctx.state === 'suspended') this.ctx.resume();
+    if (!this.ctx) { if (id === 'off') return; this._init(); }
+    if (this.ctx.state === 'suspended') this.ctx.resume();
+    clearTimeout(this._swap);
+    const had = this.nodes.length > 0;
+    if (had) { const t = this.ctx.currentTime, g = this.master.gain; g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(0, t + 1); }
+    this._swap = setTimeout(() => this._start(id), had ? 1050 : 0);
+  }
+  _start(id) {
     this.stopAll();
+    if (id === 'off') return;
     this.master.gain.setValueAtTime(0, this.ctx.currentTime); this.master.gain.linearRampToValueAtTime(this.vol, this.ctx.currentTime + 1.5);
     if (id === 'rain') {
       this._noise(this.pink, this._filter('highpass', 500), this._filter('lowpass', 7000), this._gain(0.55));
@@ -98,7 +107,14 @@ export const sound = new Sound();
 // ---------------- visual scene ----------------
 export class Scene {
   constructor(canvas) { this.c = canvas; this.ctx = canvas.getContext('2d'); this.kind = 'none'; this.parts = []; this._loop = this._loop.bind(this); }
-  set(kind) {
+  /** Change scene; with fade=true the old one dissolves into the new one. */
+  set(kind, fade = false) {
+    if (fade && kind !== this.kind) {
+      clearTimeout(this._ft);
+      this.c.style.transition = 'opacity .9s'; this.c.style.opacity = '0';
+      this._ft = setTimeout(() => { this.set(kind); requestAnimationFrame(() => (this.c.style.opacity = '')); }, 900);
+      return;
+    }
     this.kind = kind; cancelAnimationFrame(this.raf); this.parts = [];
     this.c.style.display = kind === 'none' ? 'none' : 'block';
     if (kind === 'none') return;

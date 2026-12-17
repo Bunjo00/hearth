@@ -415,7 +415,6 @@ html.dark .pdf-page { box-shadow: 0 8px 30px rgba(0, 0, 0, .45); }
   .d-left { width: 120px; } .d-cover { width: 120px; }
   .r-meta .chip.furthest { display: none; }
 }
-@media (prefers-reduced-motion: reduce) { * { transition-duration: .01ms !important; animation-duration: .01ms !important; } }
 
 /* ---------- ratings & reviews ---------- */
 :root { --star: #e5a93a; --star-empty: color-mix(in srgb, var(--ink) 10%, transparent); --star-line: color-mix(in srgb, #c98a1e 70%, transparent); }
@@ -460,3 +459,30 @@ html.dark { --star: #e9b44f; --star-empty: color-mix(in srgb, var(--ink) 12%, tr
 @media (max-width: 720px) { .rv-list { grid-template-columns: 1fr; } .rv-summary { gap: 18px; } }
 .review-top { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 16px; }
 .stars-word { min-width: 150px; }
+
+/* ---------- realistic page turn ---------- */
+.flip-layer { position: absolute; inset: 0; z-index: 5; pointer-events: none; transform-style: preserve-3d; }
+.flip-piece { position: absolute; overflow: hidden; }
+.flip-canvas { position: absolute; }
+.flip-strip { position: absolute; transform-style: preserve-3d; will-change: transform; }
+.flip-face { position: absolute; inset: 0; overflow: hidden; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.flip-face.back { transform: rotateY(180deg); }
+.flip-face canvas.flip-slice { width: 100%; height: 100%; display: block; }
+.flip-shade { position: absolute; inset: 0; pointer-events: none; }
+.flip-paper { position: absolute; inset: 0; background-image: linear-gradient(90deg, rgba(0,0,0,.05), rgba(255,255,255,.04) 40%, rgba(0,0,0,.03)); }
+.flip-cast { position: absolute; pointer-events: none; }
+.turn-snap { pointer-events: none; }
+/* paper edges: stacked pages either side, thicker where more pages remain */
+.r-view { --edge-line: color-mix(in srgb, var(--ink) 14%, var(--page)); }
+.r-view .fv-viewport:not(.scroll):not(.turn-snap) { box-shadow: var(--edges, 0 0 0 transparent), 0 1px 1px rgba(0,0,0,.04), 0 10px 40px rgba(40,30,20,.10); }
+html.dark .r-view .fv-viewport:not(.scroll):not(.turn-snap) { box-shadow: var(--edges, 0 0 0 transparent), 0 10px 40px rgba(0,0,0,.35); }
+.turn-snap.fv-viewport { box-shadow: none !important; }
+/* scenes over the page (default) or behind it */
+.reader:not([data-scene-pos=behind]) .scene { z-index: 3; opacity: .42; }
+html.dark .reader:not([data-scene-pos=behind]) .scene { opacity: .38; }
+.meta-mid { display: inline-flex; gap: 6px; align-items: center; min-width: 0; }
+.chip.mood-chip { padding: 2px 10px; font-size: 12px; display: inline-flex; align-items: center; gap: 4px; }
+.tts-dot.paused { animation: none; opacity: .4; }
+.tts-label { min-width: 88px; }
+.voice-help ul { padding-left: 1.2em; } .voice-help li { margin: 6px 0; }
+.flip-ghost { position: absolute; inset: 0; opacity: .07; }

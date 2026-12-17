@@ -17,6 +17,7 @@ Drop **EPUB**, **PDF**, **TXT** or **Markdown** files anywhere on the library pa
 ## Turning pages
 
 - **Tap** the left or right third of the page, use the **arrow keys**, swipe, or scroll your mouse wheel.
+- With **Book** turns you can also **grab a page** and drag it over, just like paper. With a mouse, grab it near the edge of the page.
 - Tap the **middle** to hide everything except the words.
 - Open **Aa** to pick how pages turn: **Book** turns each page like paper, **Slide** glides sideways, and **Instant** just switches. You can also switch to **Scroll** to read one long page.
 - On wide screens, Hearth shows **two pages side by side**, like an open book.
@@ -34,6 +35,8 @@ There are also **Warmth** (a night-light glow) and **Dim** sliders for reading l
 ## Ambience
 
 Tap the **leaf** to add a soundscape — rain, a fireplace, ocean waves, a forest, a summer night or brown noise. Each one is generated live, so it never loops awkwardly.
+
+Switch on **✨ Auto** and Hearth listens to the story instead: when the page talks about rain, a crackling fire, the sea or falling snow, the sounds and scenes change to match.
 
 Pick a **scene** too: soft rain, snow, fireflies, sunlit dust or falling leaves drift in the space around your page.
 

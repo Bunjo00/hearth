@@ -39,7 +39,9 @@ Everyone who opens the link gets their own private library stored in their own b
 
 **Reading**
 - Pages or continuous scroll. Two-page spread on wide screens, like an open book.
-- Page turns: **Book** (a 3D paper leaf turning on the spine), **Slide**, or **Instant**, with an optional soft paper sound.
+- Page turns: **Book** (the paper bends and curls as it turns over, shows the next page on its back and casts a moving shadow), **Slide**, or **Instant**, with an optional soft paper sound.
+- **Grab a page**: drag it with your finger, or with the mouse from the page edge. Let go halfway and it finishes turning, or let go early and it falls back.
+- One-tap **one page / two pages** button in the top bar, plus stacked paper edges that show how far through the book you are.
 - 8 themes (Paper, Sepia, Sage, Rose, Dusk, Forest, Ocean, Midnight) plus Auto, which follows your device.
 - **Dark pages**: white PDF and scanned pages are turned dark with light text, keeping colours natural. EPUB text always follows the theme, and white-background images can be flipped too. Can be set per book.
 - Fonts, text size, line spacing, margins, justification and hyphenation.
@@ -48,7 +50,7 @@ Everyone who opens the link gets their own private library stored in their own b
 - Remembers your exact place down to the sentence, plus the **furthest point** you reached ("Jump to furthest").
 - Time left in the chapter and in the book, based on your reading speed.
 - Table of contents, bookmarks (`B`), full-text search (Ctrl+F) and a position slider.
-- **Read aloud** with a choice of voice and speed. It highlights the current sentence and turns pages for you.
+- **Read aloud**: the most natural voice on your device is picked automatically (✨ Natural voices are listed first). It highlights the current sentence and turns pages for you. Pausing, or changing the voice or speed, carries on from the same sentence, and two voices never talk at once.
 
 **Your thoughts**
 - Highlights in 5 colours, with notes.
@@ -63,6 +65,7 @@ Everyone who opens the link gets their own private library stored in their own b
 - You can filter the shelf by favourites or rated books, and sort it by your rating.
 
 **Ambience**
+- **✨ Auto ambience**: Hearth reads the words on each page (rain, fire, the sea, snow, forest, night…) and fades in matching sounds and scenes as the story moves.
 - Soundscapes made live in the browser: rain, fireplace, ocean waves, forest, summer night, brown noise.
 - Scenes drifting around the page: rain, snow, fireflies, sunlit dust, falling leaves.
 

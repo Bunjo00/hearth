@@ -4,8 +4,9 @@ import { state, setSetting, onSettings, THEMES, FONTS, currentTheme, getBook, sa
 import { openBook } from './formats.js';
 import { FlowView } from './flow.js';
 import { PdfView } from './pdfview.js';
-import { turnPage, pageSound } from './turn.js';
+import { turnPage, prepareFlip, pageSound } from './turn.js';
 import { sound, Scene, SOUNDS, SCENES } from './ambient.js';
+import { detectMood } from './mood.js';
 import { recordVoice, voicePlayer } from './voice.js';
 import { snippetCard } from './snippet.js';
 import { exportNotesMarkdown } from './exporter.js';
@@ -44,7 +45,7 @@ export class Reader {
     await this.engine.goto(this.isPdf ? { page: pos?.page || 0 } : { chapter: pos?.chapter || 0, offset: pos?.offset ?? null });
     this.book.lastRead = Date.now(); saveBook(this.book);
     this._bind();
-    this.scene.set(S.scene); if (S.sound !== 'off') sound.play(S.sound);
+    if (S.autoAmbience) this._autoMood(true); else { this.scene.set(S.scene); if (S.sound !== 'off') sound.play(S.sound); }
     this._timer = setInterval(() => this._tickTime(), 15000);
     this.lastActive = Date.now();
     if (this.book.furthest > (this.book.progress || 0) + 0.02) this._updateFurthest();
@@ -65,6 +66,7 @@ export class Reader {
         this.bmBtn,
         iconBtn('speaker', 'Read aloud', () => (this.tts ? this.stopTTS() : this.startTTS())),
         iconBtn('leaf', 'Ambience: sounds & scenes', (e) => this.ambientPop(e.currentTarget)),
+        this.spreadBtn = iconBtn('pageTwo', 'One page / two pages', () => this.toggleSpread()),
         iconBtn('type', 'Display settings', (e) => this.settingsPop(e.currentTarget)),
         iconBtn('expand', 'Full screen (F)', () => this.fullscreen())));
     this.sceneCanvas = el('canvas.scene');
@@ -76,7 +78,8 @@ export class Reader {
     this.slider = el('input.r-slider', { type: 'range', min: 0, max: 1000, value: 0, 'aria-label': 'Position in book' });
     this.sliderTip = el('div.slider-tip');
     this.furthestBtn = el('button.chip.furthest', { onclick: () => this.gotoFurthest(), hidden: true });
-    this.bottom = el('footer.r-bottom', el('div.r-meta', this.leftMeta, this.furthestBtn, this.rightMeta), el('div.slider-wrap', this.slider, this.sliderTip));
+    this.moodChip = el('button.chip.mood-chip', { hidden: true, title: 'Auto ambience — tap to change', onclick: (e) => this.ambientPop(e.currentTarget) });
+    this.bottom = el('footer.r-bottom', el('div.r-meta', this.leftMeta, el('span.meta-mid', this.furthestBtn, this.moodChip), this.rightMeta), el('div.slider-wrap', this.slider, this.sliderTip));
     this.panel = el('aside.r-panel');
     this.warm = el('div.overlay-warm'); this.dimmer = el('div.overlay-dim');
     this.ttsBar = el('div.tts-bar', { hidden: true });
@@ -120,6 +123,56 @@ export class Reader {
     this.warm.style.opacity = S.warmth / 100 * 0.45;
     this.dimmer.style.opacity = S.dim / 100 * 0.6;
     this.root.dataset.flip = S.flip;
+    this.root.dataset.scenePos = S.sceneBehind ? 'behind' : 'over';
+  }
+
+  toggleSpread() {
+    const two = this._spreadNow();
+    if (state.settings.mode === 'scroll') setSetting('mode', 'paged');
+    setSetting('spread', two ? 'single' : 'double');
+    toast(two ? 'One page' : 'Two pages, like an open book', { ms: 1200 });
+  }
+  _updateSpreadBtn() {
+    if (!this.spreadBtn) return;
+    const two = this._spreadNow();
+    this.spreadBtn.innerHTML = icon(two ? 'pageTwo' : 'pageOne');
+    this.spreadBtn.title = two ? 'Showing two pages — switch to one' : 'Showing one page — switch to two';
+  }
+  _paperEdges(percent) {
+    // little stacked page edges either side, thicker where more pages remain
+    if (this.isPdf || state.settings.mode === 'scroll') { this.view.style.removeProperty('--edges'); return; }
+    const two = this._spreadNow();
+    const R = Math.round((1 - percent) * 5) + 1, L = two ? Math.round(percent * 5) + 1 : 0;
+    const sh = [];
+    for (let k = 1; k <= Math.max(L, R); k++) {
+      if (k <= R) sh.push(`${k * 2 - 1}px ${k * 0.6}px 0 -0.5px var(--page)`, `${k * 2}px ${k * 0.6}px 0 -0.5px var(--edge-line)`);
+      if (k <= L) sh.push(`${-(k * 2 - 1)}px ${k * 0.6}px 0 -0.5px var(--page)`, `${-k * 2}px ${k * 0.6}px 0 -0.5px var(--edge-line)`);
+    }
+    this.view.style.setProperty('--edges', sh.join(', '));
+  }
+
+  // ---------------- auto ambience ----------------
+  async _pageText() {
+    if (this.isPdf) { const g = this.engine._group(this.engine.page); return (await Promise.all(g.map((p) => this.engine.pageText(p)))).join(' '); }
+    return this.engine.textFrom(this.engine.currentOffset(), 1900 * (this.engine.columns || 1));
+  }
+  async _autoMood(first = false) {
+    if (!state.settings.autoAmbience || !this.engine) return;
+    let text = ''; try { text = await this._pageText(); } catch {}
+    const m = detectMood(text);
+    if (m) {
+      this._moodMiss = 0;
+      if (m.id !== this._mood?.id) { this._mood = m; this.scene.set(m.scene, !first); sound.play(m.sound); }
+    } else if (++this._moodMiss >= 4 && this._mood) {
+      // nothing atmospheric for a few pages: drift back to calm
+      this._mood = null; this.scene.set('none', true); sound.play('off');
+    } else if (first) { this.scene.set('none'); }
+    this.moodChip.hidden = false;
+    this.moodChip.innerHTML = `${icon('sparkle', 13)} ${this._mood ? this._mood.label : 'Auto'}`;
+  }
+  _stopAutoMood() {
+    this._mood = null; this._moodMiss = 0; this.moodChip.hidden = true;
+    const S = state.settings; this.scene.set(S.scene, true); sound.play(S.sound);
   }
 
   // ---------------- location ----------------
@@ -155,6 +208,9 @@ export class Reader {
     this._save();
     this._updateBookmarkBtn();
     this._updateFurthest();
+    this._updateSpreadBtn();
+    this._paperEdges(loc.percent);
+    if (state.settings.autoAmbience) { clearTimeout(this._moodT); this._moodT = setTimeout(() => this._autoMood(), 600); }
     if (this.panelTab === 'contents') this._markCurrentToc();
   }
   _save = debounce(() => saveBook(this.book), 600);
@@ -185,6 +241,7 @@ export class Reader {
   }
 
   // ---------------- turning ----------------
+  _spreadNow() { return this.isPdf ? this.engine.spread : this.engine.columns === 2; }
   async turn(dir) {
     if (this.turning) { this._queued = dir; return; }
     if (!this.engine.canStep(dir)) { this.stage.animate([{ transform: 'translateX(0)' }, { transform: `translateX(${-dir * 8}px)` }, { transform: 'translateX(0)' }], { duration: 260 }); return; }
@@ -192,11 +249,59 @@ export class Reader {
     const S = state.settings;
     const style = S.mode === 'scroll' ? 'none' : S.flip;
     if (S.pageSound && style !== 'none') pageSound(0.6);
-    const spread = this.isPdf ? this.engine.spread : this.engine.columns === 2;
-    try { await turnPage(this.view, this.engine.viewport, dir, style, () => this.engine.step(dir), spread); }
-    catch (e) { console.error(e); }
+    try { await turnPage({ host: this.view, getView: () => this.engine.viewport, dir, style, doStep: (d) => this.engine.step(d), spread: this._spreadNow(), isPdf: this.isPdf }); }
+    catch (e) { console.error(e); this.view.querySelectorAll('.flip-layer').forEach((n) => n.remove()); }
     this.turning = false;
     if (this._queued) { const q = this._queued; this._queued = 0; this.turn(q); }
+  }
+
+  /** Grab-and-drag page turning (book style). */
+  _dragStart(e, down) {
+    const S = state.settings;
+    if (S.mode !== 'paged' || S.flip !== 'book' || this.turning || this._drag) return false;
+    if (e.target.closest('a, mark, img, svg, button, .popover, .r-nav')) return false;
+    if (e.pointerType === 'mouse') {
+      // with a mouse, drag from the page edges (dragging over text selects it instead)
+      const r = this.view.getBoundingClientRect();
+      const edge = Math.min(90, r.width * 0.12);
+      if (!(down.x < r.left + edge || down.x > r.right - edge)) return false;
+    }
+    return true;
+  }
+  _dragMove(e, down) {
+    const dx = e.clientX - down.x, dy = e.clientY - down.y;
+    if (!this._drag) {
+      if (Math.abs(dx) < 14 || Math.abs(dx) < Math.abs(dy) * 1.3) return;
+      const dir = dx < 0 ? 1 : -1;
+      if (!this.engine.canStep(dir)) return;
+      getSelection().removeAllRanges(); this._hidePop();
+      try { this.stage.setPointerCapture(e.pointerId); } catch {}
+      const r = this.view.getBoundingClientRect();
+      const d = this._drag = { dir, width: this._spreadNow() ? r.width / 2 : r.width, p: 0, samples: [] };
+      this.turning = true;
+      if (state.settings.pageSound) pageSound(0.6);
+      d.ready = prepareFlip({ host: this.view, getView: () => this.engine.viewport, dir, doStep: (x) => this.engine.step(x), spread: this._spreadNow(), isPdf: this.isPdf })
+        .then((f) => { d.f = f; if (f) f.set(d.p); return f; }).catch((err) => { console.error(err); return null; });
+    }
+    const d = this._drag;
+    d.p = clamp((d.dir > 0 ? -dx : dx) / (d.width * 1.05), 0, 1);
+    d.samples.push([performance.now(), e.clientX]); if (d.samples.length > 6) d.samples.shift();
+    d.f?.set(d.p);
+    e.preventDefault();
+  }
+  async _dragEnd(cancelled) {
+    const d = this._drag; if (!d) return false;
+    this._drag = null;
+    const f = await d.ready;
+    if (!f) { this.turning = false; return true; }
+    let v = 0;
+    if (d.samples.length > 1) { const [t0, x0] = d.samples[0], [t1, x1] = d.samples[d.samples.length - 1]; v = ((x1 - x0) / Math.max(1, t1 - t0)) * (d.dir > 0 ? -1 : 1); }
+    const commit = !cancelled && (d.p > 0.33 || v > 0.35) && v > -0.3;
+    await f.animate(commit ? 1 : 0, { duration: (commit ? 1 - d.p : d.p) * 700 + 120 });
+    if (!commit) await this.engine.step(-d.dir);
+    f.destroy();
+    this.turning = false;
+    return true;
   }
 
   // ---------------- events ----------------
@@ -218,13 +323,21 @@ export class Reader {
     });
     // taps & swipes
     let down = null;
-    this.on(this.stage, 'pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, t: Date.now(), type: e.pointerType }; this.lastActive = Date.now(); });
+    this.on(this.stage, 'pointerdown', (e) => {
+      if (e.button !== 0) return;
+      down = { x: e.clientX, y: e.clientY, t: Date.now(), type: e.pointerType };
+      down.canDrag = this._dragStart(e, down);
+      this.lastActive = Date.now();
+    });
+    this.on(this.stage, 'pointermove', (e) => { if (down?.canDrag) this._dragMove(e, down); });
+    this.on(this.stage, 'pointercancel', () => { down = null; this._dragEnd(true); });
     this.on(this.stage, 'pointerup', (e) => {
+      if (this._drag) { down = null; this._dragEnd(false); return; }
       if (!down) return; const dx = e.clientX - down.x, dy = e.clientY - down.y, dt = Date.now() - down.t; const d0 = down; down = null;
       if (e.target.closest('.r-nav, .popover, button, a, input')) return;
       const sel = getSelection();
       if (sel && !sel.isCollapsed && sel.toString().trim()) { setTimeout(() => this._maybeSelectionPop(), 10); return; }
-      if (d0.type !== 'mouse' && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5 && dt < 700 && S().mode !== 'scroll') { this.turn(dx < 0 ? 1 : -1); return; }
+      if (d0.type !== 'mouse' && state.settings.flip !== 'book' && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5 && dt < 700 && S().mode !== 'scroll') { this.turn(dx < 0 ? 1 : -1); return; }
       if (Math.hypot(dx, dy) > 8 || dt > 500) return;
       // highlight hit?
       const hit = this._highlightAt(e);
@@ -279,8 +392,9 @@ export class Reader {
       else { this._applyTypography(); this.engine.setLayout({ mode: S.mode, spread: this._spreadFor() }); requestAnimationFrame(() => this.engine.relayout()); }
     }
     if (['theme', 'warmth', 'dim', 'flip'].includes(k)) this._applyLook();
-    if (k === 'scene') this.scene.set(S.scene);
-    if (k === 'sound') sound.play(S.sound);
+    if (k === 'scene' && !S.autoAmbience) this.scene.set(S.scene, true);
+    if (k === 'sound' && !S.autoAmbience) sound.play(S.sound);
+    if (k === 'autoAmbience') { if (S.autoAmbience) { this._mood = null; this._autoMood(); } else this._stopAutoMood(); }
     if (k === 'volume') sound.setVolume(S.volume);
   }
 
@@ -603,81 +717,161 @@ export class Reader {
 
   ambientPop(anchor) {
     const S = state.settings;
-    const grid = (key, items) => el('div.amb-grid', items.map((s) => el('button.amb' + (S[key] === s.id ? '.on' : ''), { onclick: (e) => { setSetting(key, s.id); [...e.currentTarget.parentNode.children].forEach((b) => b.classList.toggle('on', b === e.currentTarget)); } }, s.label)));
+    const grid = (key, items) => el('div.amb-grid', items.map((s) => el('button.amb' + (S[key] === s.id && !S.autoAmbience ? '.on' : ''), { onclick: (e) => { if (S.autoAmbience) { setSetting('autoAmbience', false); autoSeg.querySelectorAll('button').forEach((b, i) => b.classList.toggle('on', i === 0)); toast('Auto ambience off — playing your choice', { ms: 1600 }); } setSetting(key, s.id); [...e.currentTarget.parentNode.children].forEach((b) => b.classList.toggle('on', b === e.currentTarget)); } }, s.label)));
     const vol = el('input', { type: 'range', min: 0, max: 1, step: 0.01, value: S.volume, oninput: (e) => setSetting('volume', +e.target.value) });
+    const autoSeg = el('div.seg', [[false, 'Manual'], [true, '✨ Auto — match the story']].map(([v, l]) => el('button' + (!!S.autoAmbience === v ? '.on' : ''), { onclick: (e) => { setSetting('autoAmbience', v); [...e.target.parentNode.children].forEach((b) => b.classList.toggle('on', b === e.target)); if (v) e.target.closest('.popover').querySelectorAll('.amb.on').forEach((b) => b.classList.remove('on')); } }, l)));
     this._floating(anchor, [
+      el('div.pop-sec', el('label', 'Mode'), autoSeg, el('div.hint', 'Auto reads the words on each page — rain, fire, the sea, snow, forest, night — and fades in matching sounds and scenes.')),
       el('div.pop-sec', el('label', 'Soundscape'), grid('sound', SOUNDS), el('div.range-row', el('span', { html: icon('speaker', 16) }), vol)),
-      el('div.pop-sec', el('label', 'Scene'), grid('scene', SCENES), el('div.hint', 'Gentle motion in the space around your page.')),
+      el('div.pop-sec', el('label', 'Scene'), grid('scene', SCENES),
+        el('div.seg', [[false, 'Over the page'], [true, 'Behind the page']].map(([v, l]) => el('button' + (!!S.sceneBehind === v ? '.on' : ''), { onclick: (e) => { setSetting('sceneBehind', v); this._applyLook(); [...e.target.parentNode.children].forEach((b) => b.classList.toggle('on', b === e.target)); } }, l)))),
     ], 'amb-pop');
   }
 
   // ---------------- read aloud ----------------
+  // Only one sentence is ever queued. Pausing, changing voice or speed cancels the
+  // current sentence, waits for the speech engine to go quiet, then carries on from
+  // the start of that same sentence — so voices never talk over each other.
   startTTS(fromOffset) {
     if (!('speechSynthesis' in window)) { toast('Read-aloud is not supported in this browser'); return; }
-    speechSynthesis.cancel();
-    this.tts = { paused: false, gen: (this.tts?.gen || 0) + 1 };
+    const gen = (this._ttsGen = (this._ttsGen || 0) + 1);
+    this.tts = { gen, paused: false, pos: fromOffset ?? (this.isPdf ? null : this.engine.currentOffset()), pdfPage: this.isPdf ? this.engine.page : null, pdfSent: 0 };
     this._renderTtsBar();
-    this._speakFrom(fromOffset ?? (this.isPdf ? null : this.engine.currentOffset()), this.tts.gen);
+    this._quiet().then(() => { if (this._ttsGen === gen) this._ttsRun(gen); });
   }
   stopTTS() {
-    if (this.tts) this.tts.gen = -1;
+    this._ttsGen = (this._ttsGen || 0) + 1;
     this.tts = null; speechSynthesis.cancel(); this.ttsBar.hidden = true;
     try { CSS.highlights?.delete('tts'); } catch {}
   }
-  _voice() { const v = speechSynthesis.getVoices(); return v.find((x) => x.name === state.settings.ttsVoice) || v.find((x) => x.lang?.startsWith((this.book.lang || navigator.language || 'en').slice(0, 2)) && x.default) || null; }
-  async _speakFrom(offset, gen) {
-    let text, map = null, base = offset || 0;
-    if (this.isPdf) text = await this.engine.pageText(this.engine.page);
-    else ({ text, map } = this.engine.textFrom(base, 2500, true));
-    const raw = (i) => (map ? (map[Math.min(i, map.length - 1)] ?? base) : base + i);
-    if (!this.tts || this.tts.gen !== gen) return;
-    const sents = [...text.matchAll(/[^.!?…\n]*[.!?…]+["'”’)\]]*\s*|[^.!?…\n]+\n*|\n+/g)].filter((m) => m[0].trim());
-    const full = this.isPdf || text.length < 2500;
-    if (!full && sents.length > 1) sents.pop();
-    const lastS = sents[sents.length - 1];
-    const nextBase = lastS ? raw(lastS.index + lastS[0].length - 1) + 1 : raw(text.length - 1) + 1;
-    for (const m of sents) {
-      if (!this.tts || this.tts.gen !== gen) return;
-      await new Promise((res) => {
-        const u = new SpeechSynthesisUtterance(m[0].trim());
-        u.rate = state.settings.ttsRate; const v = this._voice(); if (v) u.voice = v;
-        if (this.book.lang) u.lang = this.book.lang;
-        if (!this.isPdf) this._ttsMark(raw(m.index), raw(m.index + m[0].length - 1) + 1);
-        u.onend = res;
-        u.onerror = (ev) => { if (!['interrupted', 'canceled'].includes(ev.error) && this.tts?.gen === gen) { this.stopTTS(); toast('Read-aloud stopped — no voice is available (' + (ev.error || 'error') + ')', { ms: 4000 }); } res(); };
-        speechSynthesis.speak(u);
-      });
+  async _quiet() {
+    speechSynthesis.cancel();
+    const t0 = performance.now();
+    while ((speechSynthesis.speaking || speechSynthesis.pending) && performance.now() - t0 < 600) await new Promise((r) => setTimeout(r, 40));
+    await new Promise((r) => setTimeout(r, 90));
+  }
+  async pauseTTS() {
+    if (!this.tts || this.tts.paused) return;
+    this._ttsGen++; this.tts.paused = true; this._renderTtsBar(); await this._quiet();
+  }
+  async resumeTTS() {
+    if (!this.tts) return;
+    const gen = (this._ttsGen = this._ttsGen + 1);
+    this.tts.paused = false; this.tts.gen = gen; this._renderTtsBar();
+    await this._quiet();
+    if (this._ttsGen === gen) this._ttsRun(gen);
+  }
+  /** voice or speed changed: restart the current sentence with the new settings */
+  async restartTTS() { if (!this.tts) return; if (this.tts.paused) { this._renderTtsBar(); return; } await this.pauseTTS(); await this.resumeTTS(); }
+
+  _voiceScore(v) {
+    const n = v.name;
+    let sc = 0;
+    if (/natural|neural|wavenet|studio|journey/i.test(n)) sc += 6;
+    if (/premium/i.test(n)) sc += 5; else if (/enhanced/i.test(n)) sc += 4;
+    if (/online/i.test(n)) sc += 1.5;
+    if (/^google/i.test(n)) sc += 3;
+    if (/siri/i.test(n)) sc += 3;
+    if (/samantha|daniel|karen|moira|serena|ava|allison|zoe/i.test(n)) sc += 1.5;
+    if (/espeak|compact|robot|novelty|whisper|bells|boing|bubbles|cellos|zarvox|trinoids|bahh|albert|jester|organ|superstar|wobble|bad news|good news/i.test(n)) sc -= 8;
+    if (/desktop/i.test(n)) sc -= 1;
+    if (!v.localService) sc += 0.5;
+    return sc;
+  }
+  _voices() {
+    const lang = (this.book.lang || navigator.language || 'en').slice(0, 2).toLowerCase();
+    const all = speechSynthesis.getVoices();
+    const mine = all.filter((v) => (v.lang || '').toLowerCase().startsWith(lang));
+    return (mine.length ? mine : all).map((v) => ({ v, score: this._voiceScore(v) })).sort((a, b) => b.score - a.score || a.v.name.localeCompare(b.v.name));
+  }
+  _voice() {
+    const list = this._voices();
+    return list.find((x) => x.v.name === state.settings.ttsVoice)?.v || list[0]?.v || null;
+  }
+  async _ttsRun(gen) {
+    const re = () => /[^.!?…\n]*[.!?…]+["'”’)\]]*\s*|[^.!?…\n]+\n*|\n+/g;
+    const alive = () => this.tts && !this.tts.paused && this._ttsGen === gen;
+    while (alive()) {
+      let sents = [], full = true;
+      if (this.isPdf) {
+        if (this.engine.page !== this.tts.pdfPage) await this.engine.goto({ page: this.tts.pdfPage });
+        const text = await this.engine.pageText(this.tts.pdfPage);
+        sents = [...text.matchAll(re())].filter((m) => m[0].trim()).map((m, k) => ({ text: m[0].trim(), k })).slice(this.tts.pdfSent);
+      } else {
+        const base = this.tts.pos ?? 0;
+        const { text, map } = this.engine.textFrom(base, 2500, true);
+        const raw = (i) => map[Math.min(i, map.length - 1)] ?? base;
+        full = text.length < 2500;
+        const ms = [...text.matchAll(re())].filter((m) => m[0].trim());
+        if (!full && ms.length > 1) ms.pop();
+        sents = ms.map((m) => ({ text: m[0].trim(), start: raw(m.index), end: raw(m.index + m[0].length - 1) + 1 }));
+      }
+      if (!alive()) return;
+      for (const sn of sents) {
+        if (!alive()) return;
+        if (this.isPdf) this.tts.pdfSent = sn.k; else { this.tts.pos = sn.start; this._ttsMark(sn.start, sn.end); }
+        if (speechSynthesis.speaking || speechSynthesis.pending) await this._quiet();
+        if (!alive()) return;
+        const ok = await new Promise((res) => {
+          const u = new SpeechSynthesisUtterance(sn.text);
+          u.rate = state.settings.ttsRate; u.pitch = 1;
+          const v = this._voice(); if (v) { u.voice = v; u.lang = v.lang; } else if (this.book.lang) u.lang = this.book.lang;
+          let done = false; let guard;
+          const fin = (r) => { if (!done) { done = true; clearTimeout(guard); res(r); } };
+          u.onend = () => fin(true);
+          u.onerror = (ev) => fin(['interrupted', 'canceled'].includes(ev.error) ? true : ev.error || 'error');
+          guard = setTimeout(() => fin(true), 4000 + (sn.text.length * 160) / state.settings.ttsRate); // engines that never fire 'end'
+          speechSynthesis.speak(u);
+        });
+        if (ok !== true && alive()) { this.stopTTS(); toast(`Read-aloud stopped — no voice is available (${ok})`, { ms: 4000 }); return; }
+      }
+      if (!alive()) return;
+      if (this.isPdf) {
+        if (this.tts.pdfPage >= this.engine.pages - 1) return this.stopTTS();
+        this.tts.pdfPage++; this.tts.pdfSent = 0; await this.engine.goto({ page: this.tts.pdfPage });
+      } else if (full) {
+        if (this.engine.chapter >= this.opened.chapters.length - 1) return this.stopTTS();
+        await this.engine.goto({ chapter: this.engine.chapter + 1 }); this.tts.pos = 0;
+      } else {
+        this.tts.pos = sents.length ? sents[sents.length - 1].end : (this.tts.pos || 0) + 2500;
+      }
     }
-    if (!this.tts || this.tts.gen !== gen) return;
-    if (this.isPdf) {
-      if (!this.engine.canStep(1)) return this.stopTTS();
-      await this.engine.step(1); return this._speakFrom(null, gen);
-    }
-    if (full) {
-      if (this.engine.chapter >= this.opened.chapters.length - 1) return this.stopTTS();
-      await this.engine.goto({ chapter: this.engine.chapter + 1 }); return this._speakFrom(0, gen);
-    }
-    this._speakFrom(nextBase, gen);
   }
   _ttsMark(start, end) {
     try {
       const r = this.engine.rangeFor(start, end);
       if (r && window.Highlight && CSS.highlights) CSS.highlights.set('tts', new Highlight(r));
       if (state.settings.mode === 'scroll') { const rect = r?.getBoundingClientRect(); const cr = this.engine.clip.getBoundingClientRect(); if (rect && (rect.bottom > cr.bottom - 40 || rect.top < cr.top)) this.engine.clip.scrollBy({ top: rect.top - cr.top - 80, behavior: 'smooth' }); }
-      else { const p = this.engine.offsetToPage(Math.min(end - 1, start + 20)); if (p > this.engine.page) this.engine.step(1); }
+      else { const p = this.engine.offsetToPage(Math.min(end - 1, start + 20)); if (p > this.engine.page && !this.turning) this.turn(1); }
     } catch {}
   }
   _renderTtsBar() {
-    const voices = speechSynthesis.getVoices();
-    const sel = el('select.input.small', { onchange: (e) => setSetting('ttsVoice', e.target.value) }, el('option', { value: '' }, 'Default voice'),
-      voices.map((v) => el('option', { value: v.name, selected: v.name === state.settings.ttsVoice }, `${v.name} (${v.lang})`)));
-    if (!voices.length) speechSynthesis.onvoiceschanged = () => this.tts && this._renderTtsBar();
-    const pauseBtn = el('button.icon-btn', { title: 'Pause', html: icon('pause'), onclick: () => {
-      if (this.tts.paused) { speechSynthesis.resume(); this.tts.paused = false; pauseBtn.innerHTML = icon('pause'); } else { speechSynthesis.pause(); this.tts.paused = true; pauseBtn.innerHTML = icon('play'); }
-    } });
-    const rate = el('select.input.small', { onchange: (e) => { setSetting('ttsRate', +e.target.value); this.startTTS(); } }, [0.75, 0.9, 1, 1.15, 1.3, 1.5, 1.75, 2].map((r) => el('option', { value: r, selected: r === state.settings.ttsRate }, r + '×')));
-    this.ttsBar.replaceChildren(el('span.tts-dot'), el('span', 'Reading aloud'), pauseBtn, rate, sel, el('button.icon-btn', { title: 'Stop', html: icon('stop'), onclick: () => this.stopTTS() }));
+    if (!this.tts) return;
+    const list = this._voices();
+    if (!list.length) speechSynthesis.onvoiceschanged = () => this.tts && this._renderTtsBar();
+    const cur = this._voice();
+    const natural = list.filter((x) => x.score >= 3), other = list.filter((x) => x.score < 3);
+    const opt = (x) => el('option', { value: x.v.name, selected: !!cur && x.v.name === cur.name }, `${x.v.name.replace(/^Microsoft |^Google /, '').replace(/ - .*$/, '')}${x.v.localService ? '' : ' ☁'} (${x.v.lang})`);
+    const sel = el('select.input.small', { title: 'Voice', onchange: (e) => { setSetting('ttsVoice', e.target.value); this.restartTTS(); } },
+      natural.length ? el('optgroup', { label: '✨ Natural voices' }, natural.map(opt)) : null,
+      other.length ? el('optgroup', { label: natural.length ? 'Other voices' : 'Voices' }, other.map(opt)) : null);
+    const paused = this.tts.paused;
+    const pauseBtn = el('button.icon-btn', { title: paused ? 'Resume' : 'Pause', html: icon(paused ? 'play' : 'pause'), onclick: () => (this.tts.paused ? this.resumeTTS() : this.pauseTTS()) });
+    const rate = el('select.input.small', { title: 'Speed', onchange: (e) => { setSetting('ttsRate', +e.target.value); this.restartTTS(); } }, [0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2].map((r) => el('option', { value: r, selected: r === state.settings.ttsRate }, r + '×')));
+    const tip = el('button.icon-btn.small', { title: 'How to get more natural voices', html: icon('sparkle', 16), onclick: () => this._voiceHelp() });
+    this.ttsBar.replaceChildren(el('span.tts-dot' + (paused ? '.paused' : '')), el('span.tts-label', paused ? 'Paused' : 'Reading aloud'), pauseBtn, rate, sel, tip, el('button.icon-btn', { title: 'Stop', html: icon('stop'), onclick: () => this.stopTTS() }));
     this.ttsBar.hidden = false;
+  }
+  _voiceHelp() {
+    modal({ title: 'More natural voices', body: el('div.voice-help',
+      el('p', 'Hearth uses the voices built into your device and browser. Some sound far more human than others:'),
+      el('ul',
+        el('li', el('strong', 'Microsoft Edge'), ' (Windows or Mac) has free “Online (Natural)” voices that sound very lifelike. Open Hearth in Edge and they appear at the top of the voice list.'),
+        el('li', el('strong', 'Chrome'), ' adds “Google” voices that are smoother than the default ones.'),
+        el('li', el('strong', 'Mac, iPhone, iPad'), ': Settings → Accessibility → Spoken Content → Voices. Download a voice marked Enhanced or Premium.'),
+        el('li', el('strong', 'Windows'), ': Settings → Time & language → Speech → Add voices.'),
+        el('li', el('strong', 'Android'), ': Settings → Accessibility → Text-to-speech → install Google voices, then choose a high-quality voice.')),
+      el('p.muted.small', 'Voices marked ✨ are the most natural, and ☁ means the voice streams from the internet.')) });
   }
 
   // ---------------- images ----------------
