@@ -1,5 +1,5 @@
 // Offline support: cache the app itself (your books live in IndexedDB, not here).
-const VERSION = 'hearth-v9';
+const VERSION = 'hearth-v10';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/util.js', 'js/db.js', 'js/state.js', 'js/formats.js', 'js/covers.js', 'js/flow.js', 'js/pdfview.js',
@@ -12,6 +12,7 @@ self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) =
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
-  e.respondWith(fetch(req).then((res) => { if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(req, copy)); } return res; })
+  // always ask the server for the newest version first (cache: 'no-cache' revalidates instead of reusing old copies)
+  e.respondWith(fetch(req, { cache: 'no-cache' }).then((res) => { if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(req, copy)); } return res; })
     .catch(() => caches.match(req, { ignoreSearch: true }).then((r) => r || caches.match('index.html'))));
 });

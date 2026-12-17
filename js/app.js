@@ -49,6 +49,11 @@ async function boot() {
   addEventListener('hashchange', () => app.route());
   await app.route();
   document.documentElement.classList.add('ready');
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((reg) => {
+    reg.update().catch(() => {});
+    // when a new version takes over, reload once so you see it straight away
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded && !app.reader) { reloaded = true; location.reload(); } });
+  }).catch(() => {});
 }
 boot().catch((e) => { console.error(e); document.body.innerHTML = `<div style="padding:40px;font-family:system-ui">Hearth could not start: ${e.message}</div>`; });
