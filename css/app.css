@@ -594,3 +594,15 @@ mark.hl.hl-other { background: transparent; border-bottom: 2px dotted var(--oc, 
 .log-progress .pbar{margin:6px 0 4px}
 mark.hl mark.hl { background: none !important; box-shadow: none !important; }
 .reader.immersive.peek-top .r-top, .reader.immersive.peek-bottom .r-bottom { opacity: 1; transform: none; pointer-events: auto; }
+/* shared highlights: everyone's in one layer, tinted with their colour */
+mark.hl.hl-other { background: color-mix(in srgb, var(--oc, #888) 30%, transparent); border-bottom: 2px solid var(--oc, #888); border-radius: 2px 2px 0 0; }
+mark.hl.hl-both { box-shadow: inset 0 -2.5px 0 var(--oc, #888); }
+mark.hl.hl-start { position: relative; }
+mark.hl.hl-start::before { content: attr(data-who); position: absolute; left: -2px; top: -1.15em; font: 600 9px/1.5 var(--sans, system-ui); padding: 0 5px; border-radius: 8px; background: var(--oc, #888); color: #fff; white-space: nowrap; pointer-events: none; text-indent: 0; letter-spacing: 0; }
+.pop-person { border-left: 3px solid var(--oc); padding-left: 8px; margin: 6px 0; }
+.annot-meta .who { display: inline-flex; align-items: center; gap: 6px; }
+.right { text-align: right; }
+/* PDF: one layer — the group is faded once, so overlaps never stack */
+.hl-layer { opacity: .42; }
+.pdf-hl.hl-yellow { background: #ffd23f; } .pdf-hl.hl-green { background: #7fdc7a; } .pdf-hl.hl-blue { background: #7cbcff; } .pdf-hl.hl-pink { background: #ff8fbf; } .pdf-hl.hl-purple { background: #c49bff; }
+.pdf-hl.hl-other { background: var(--oc, #888); }

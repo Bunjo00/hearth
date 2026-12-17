@@ -254,7 +254,7 @@ class Cloud extends EventTarget {
         a.audioUploaded = true; a.cloudUser = me; await saveAnnot(a, { fromCloud: true });
       }
       const { profileId, audioUploaded, ...data } = a;
-      up.push({ id: a.id, user_id: me, book_id: a.bookId, data, shared: !!book.prefs?.shareNotes, deleted: false, updated_at: iso(a.updated) });
+      up.push({ id: a.id, user_id: me, book_id: a.bookId, data, shared: book.prefs?.shareNotes !== false, deleted: false, updated_at: iso(a.updated) });
     }
     for (let i = 0; i < up.length; i += 200) { const { error } = await this.sb.from('annots').upsert(up.slice(i, i + 200)); if (error) throw error; }
   }

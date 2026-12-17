@@ -265,23 +265,37 @@ export class FlowView {
     for (const m of this.flow.querySelectorAll('mark.hl')) m.replaceWith(...m.childNodes);
     this.flow.normalize();
     this._index();
-    const hs = (this.getHighlights?.() || []).filter((h) => h.chapter === this.chapter).sort((a, b) => b.start - a.start);
-    for (const h of hs) {
+    const hs = (this.getHighlights?.() || []).filter((h) => h.chapter === this.chapter && h.end > h.start);
+    // one layer: cut the chapter into pieces where the set of highlights changes, and paint each piece once
+    const cuts = [...new Set(hs.flatMap((h) => [h.start, h.end]))].sort((a, b) => a - b);
+    const pieces = [];
+    for (let i = 0; i < cuts.length - 1; i++) {
+      const s = cuts[i], e = cuts[i + 1], on = hs.filter((h) => h.start <= s && h.end >= e);
+      if (!on.length) continue;
+      const last = pieces[pieces.length - 1];
+      if (last && last.end === s && last.on.length === on.length && last.on.every((h) => on.includes(h))) last.end = e;
+      else pieces.push({ start: s, end: e, on });
+    }
+    for (const pc of pieces.reverse()) {
+      const mine = pc.on.find((h) => !h.ocolor), others = pc.on.filter((h) => h.ocolor), top = mine || others[0];
+      const first = others.find((h) => h.start === pc.start);
       const segs = [];
       for (const { node, start } of this.nodes) {
-        const s = Math.max(h.start, start), e = Math.min(h.end, start + node.data.length);
+        const s = Math.max(pc.start, start), e = Math.min(pc.end, start + node.data.length);
         if (e > s && node.data.slice(s - start, e - start).trim()) segs.push([node, s - start, e - start]);
       }
-      for (const [node, a, b] of segs) {
+      segs.forEach(([node, a, b], k) => {
         let mid = node;
         if (a > 0) mid = node.splitText(a);
         if (b - a < mid.data.length) mid.splitText(b - a);
         const m = document.createElement('mark');
-        m.className = `hl hl-${h.color || 'yellow'}${h.note || h.audioId ? ' has-note' : ''}`;
-        m.dataset.id = h.id;
-        if (h.ocolor) m.style.setProperty('--oc', h.ocolor);
+        m.className = `hl hl-${top.color || 'yellow'}${pc.on.some((h) => h.note || h.audioId) ? ' has-note' : ''}${mine && others.length ? ' hl-both' : ''}`;
+        m.dataset.id = top.id; m.dataset.ids = pc.on.map((h) => h.id).join(' ');
+        m.title = pc.on.map((h) => (h.who || 'You') + (h.audioId ? ' 🎙' : h.note ? ' ✎' : '')).join(' · ');
+        if (others.length) m.style.setProperty('--oc', others[0].ocolor);
+        if (first && k === 0) { m.classList.add('hl-start'); m.dataset.who = (first.who || '?')[0].toUpperCase() + (first.audioId ? ' 🎙' : first.note ? ' ✎' : ''); }
         mid.replaceWith(m); m.append(mid);
-      }
+      });
       this._index();
     }
   }

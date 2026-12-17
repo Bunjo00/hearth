@@ -39,7 +39,7 @@ export class Reader {
     const S = state.settings;
     this.co = { annots: [], states: [], people: {} };
     const getHl = () => [...this.annots.filter((a) => a.type === 'highlight'),
-      ...this.co.annots.filter((a) => a.type === 'highlight').map((a) => ({ ...a, color: 'other', ocolor: this.co.people[a.userId]?.color }))];
+      ...this.co.annots.filter((a) => a.type === 'highlight').map((a) => ({ ...a, color: 'other', ocolor: this.co.people[a.userId]?.color || '#888', who: this.co.people[a.userId]?.display_name || 'Someone' }))];
     if (this.isPdf) {
       this.engine = new PdfView(this.view, this.opened, this.book, { onLocation: (l) => this._onLoc(l), getHighlights: getHl });
       this.engine.setLayout({ mode: S.mode, spread: S.spread, fit: this.book.prefs.fit || 'page', zoom: this.book.prefs.zoom || 1 });
@@ -166,9 +166,16 @@ export class Reader {
   // ---------------- co-readers (shared spaces) ----------------
   async _loadCoReaders() {
     if (!cloud.linked || !navigator.onLine) return;
+    // notes are shared with your spaces unless you turn it off for this book
+    if (this.book.prefs.shareNotes === undefined) { this.book.prefs.shareNotes = true; await saveBook(this.book); cloud.setNotesShared(this.book.id, true).catch(() => {}); }
+    clearInterval(this._coTimer); this._coTimer = setInterval(() => { if (!document.hidden) this._refreshCo(); }, 45000);
+    await this._refreshCo();
+  }
+  async _refreshCo() {
     try {
+      const before = JSON.stringify(this.co.annots.map((a) => [a.id, a.updated]));
       this.co = await cloud.coReaders(this.book.id);
-      if (this.co.annots.length) this.engine.refreshHighlights();
+      if (JSON.stringify(this.co.annots.map((a) => [a.id, a.updated])) !== before) this.engine.refreshHighlights();
       if (this.panel.classList.contains('open')) this._renderPanel();
     } catch (e) { console.warn(e); }
   }
@@ -520,7 +527,8 @@ export class Reader {
   _highlightAt(e) {
     const m = e.target.closest?.('mark.hl');
     const find = (id) => this.annots.find((a) => a.id === id) || this.co.annots.find((a) => a.id === id);
-    if (m) return find(m.dataset.id);
+    if (m) { this._hlStack = (m.dataset.ids || m.dataset.id).split(' ').map(find).filter(Boolean); return find(m.dataset.id); }
+    this._hlStack = null;
     if (this.isPdf) {
       for (const d of this.view.querySelectorAll('.pdf-hl')) {
         const r = d.getBoundingClientRect();
@@ -530,20 +538,27 @@ export class Reader {
     return null;
   }
 
+  _whoBlock(a) {
+    const p = a.other ? this.co.people[a.userId] : { display_name: 'You', color: state.profile?.color || 'var(--accent)' };
+    const what = a.audioId && a.note ? 'highlighted, noted & recorded' : a.audioId ? 'highlighted & recorded' : a.note ? 'highlighted & noted' : 'highlighted';
+    return el('div.pop-person', { style: { '--oc': p?.color || '#888' } },
+      el('div.pop-who', el('span.avatar.tiny', { style: { background: p?.color } }, (p?.display_name || '?')[0].toUpperCase()), el('strong', p?.display_name || 'Someone'), el('span.muted.small', ' ' + what), el('span.muted.small.grow.right', timeAgo(a.updated || a.created))),
+      a.note ? el('div.pop-note', a.note) : null, a.audioId ? el('div.pop-voice', voicePlayer(a.audioId, a.duration, a)) : null);
+  }
   _highlightPop(a, e) {
+    const stack = this._hlStack?.length ? this._hlStack : [a];
+    const others = stack.filter((x) => x.other);
+    const rect = { left: e.clientX, right: e.clientX, top: e.clientY - 10, bottom: e.clientY + 10, width: 0 };
     if (a.other) {
-      const p = this.co.people[a.userId];
-      const rect0 = { left: e.clientX, right: e.clientX, top: e.clientY - 10, bottom: e.clientY + 10, width: 0 };
-      this._showPop(rect0, [el('div.pop-who', el('span.avatar.tiny', { style: { background: p?.color } }, (p?.display_name || '?')[0].toUpperCase()), el('strong', p?.display_name || 'Someone'), el('span.muted.small', ' highlighted this')),
-        a.note ? el('div.pop-note', a.note) : null, a.audioId ? el('div.pop-voice', voicePlayer(a.audioId, a.duration, a)) : null,
+      this._showPop(rect, [...others.map((x) => this._whoBlock(x)),
         el('div.pop-actions', this._popBtn('copy', 'Copy', () => { navigator.clipboard?.writeText(a.text); toast('Copied'); this._hidePop(); }))]);
       return;
     }
-    const rect = { left: e.clientX, right: e.clientX, top: e.clientY - 10, bottom: e.clientY + 10, width: 0 };
     const colors = el('div.pop-colors', COLORS.map((c) => el('button.dot.hl-' + c + (a.color === c ? '.on' : ''), { title: c, onclick: async () => { a.color = c; await saveAnnot(a); this.engine.refreshHighlights(); this._hidePop(); this._refreshPanel(); } })));
     const noteView = a.note ? el('div.pop-note', a.note) : null;
-    this._showPop(rect, [colors, noteView,
-      a.audioId ? el('div.pop-voice', voicePlayer(a.audioId, a.duration, a)) : null,
+    this._showPop(rect, [colors, others.length ? this._whoBlock(a) : noteView,
+      !others.length && a.audioId ? el('div.pop-voice', voicePlayer(a.audioId, a.duration, a)) : null,
+      ...others.map((x) => this._whoBlock(x)),
       el('div.pop-actions',
         this._popBtn('note', a.note ? 'Edit note' : 'Note', async () => { this._hidePop(); await this._editNote(a); }),
         this._popBtn('mic', a.audioId ? 'Re-record' : 'Voice', async () => { this._hidePop(); await this._recordFor(a); }),
@@ -654,7 +669,7 @@ export class Reader {
     this._noteFilter ||= 'all';
     const filters = [['all', 'All'], ['highlight', 'Highlights'], ['note', 'Notes'], ['voice', 'Voice'], ['snippet', 'Snippets']];
     if (this.co.annots.length) filters.push(['others', `Co-readers (${this.co.annots.length})`]);
-    if (cloud.linked) body.append(el('label.check.share-toggle', el('input', { type: 'checkbox', checked: !!this.book.prefs.shareNotes, onchange: async (e) => {
+    if (cloud.linked) body.append(el('label.check.share-toggle', el('input', { type: 'checkbox', checked: this.book.prefs.shareNotes !== false, onchange: async (e) => {
       this.book.prefs.shareNotes = e.target.checked; await saveBook(this.book); cloud.setNotesShared(this.book.id, e.target.checked);
       toast(e.target.checked ? 'Your notes on this book are now visible to people you share it with in a space' : 'Your notes on this book are private again', { ms: 2500 });
     } }), ' Share my notes on this book with my spaces'));
@@ -664,15 +679,18 @@ export class Reader {
       el('button.btn.small.ghost', { onclick: () => exportNotesMarkdown(this.book, this.annots), html: icon('download', 16) + ' Export' })));
     body.append(el('div.chips', filters.map(([id, l]) => el('button.chip' + (this._noteFilter === id ? '.on' : ''), { onclick: () => { this._noteFilter = id; this._renderPanel(); } }, l))));
     const f = this._noteFilter;
-    if (f === 'others') {
-      for (const a of this.co.annots.filter((x) => x.type !== 'bookmark').sort((x, y) => this._posKey(x) - this._posKey(y))) {
-        const p = this.co.people[a.userId];
-        const card = el('div.annot.other', { style: { '--oc': p?.color || '#888' }, onclick: (e) => { if (!e.target.closest('button,.voice')) this._gotoAnnot(a); } },
-          el('div.annot-meta', el('span', el('strong', p?.display_name || 'Someone'), ' · ', a.where || ''), el('span', timeAgo(a.updated))),
-          a.text ? el('blockquote.annot-quote', a.text) : a.context ? el('div.annot-context.muted', `at: “${a.context}…”`) : null,
-          a.note ? el('div.annot-note', a.note) : null, a.audioId ? voicePlayer(a.audioId, a.duration, a) : null);
-        body.append(card);
-      }
+    const otherCard = (a) => {
+      const p = this.co.people[a.userId];
+      return el('div.annot.other', { style: { '--oc': p?.color || '#888' }, onclick: (e) => { if (!e.target.closest('button,.voice')) this._gotoAnnot(a); } },
+        el('div.annot-meta', el('span.who', el('span.avatar.tiny', { style: { background: p?.color } }, (p?.display_name || '?')[0].toUpperCase()), el('strong', p?.display_name || 'Someone'), ' · ', a.where || ''), el('span', timeAgo(a.updated))),
+        a.text ? el('blockquote.annot-quote', a.text) : a.context ? el('div.annot-context.muted', `at: “${a.context}…”`) : null,
+        a.note ? el('div.annot-note', a.note) : null, a.audioId ? voicePlayer(a.audioId, a.duration, a) : null);
+    };
+    const theirs = this.co.annots.filter((x) => x.type !== 'bookmark');
+    if (f === 'others') { for (const a of theirs.sort((x, y) => this._posKey(x) - this._posKey(y))) body.append(otherCard(a)); return; }
+    if (f === 'all' && theirs.length) {
+      const all = [...this.annots.filter((a) => a.type !== 'bookmark'), ...theirs].sort((x, y) => this._posKey(x) - this._posKey(y));
+      for (const a of all) body.append(a.other ? otherCard(a) : this._annotCard(a, true));
       return;
     }
     const list = this.annots.filter((a) => a.type !== 'bookmark').filter((a) =>
@@ -682,9 +700,9 @@ export class Reader {
     for (const a of list) body.append(this._annotCard(a));
   }
 
-  _annotCard(a) {
+  _annotCard(a, named) {
     const card = el('div.annot' + (a.color ? '.c-' + a.color : ''),
-      el('div.annot-meta', el('span', a.where || ''), el('span', timeAgo(a.updated || a.created))),
+      el('div.annot-meta', named ? el('span.who', el('span.avatar.tiny', { style: { background: state.profile?.color } }, 'Y'), el('strong', 'You'), ' · ', a.where || '') : el('span', a.where || ''), el('span', timeAgo(a.updated || a.created))),
       a.text ? el('blockquote.annot-quote', a.text) : a.context ? el('div.annot-context.muted', `at: “${a.context}…”`) : null,
       a.note ? el('div.annot-note', a.note) : null,
       a.audioId ? voicePlayer(a.audioId, a.duration, a) : null,
@@ -980,6 +998,7 @@ export class Reader {
   }
 
   async close() {
+    clearInterval(this._coTimer);
     this.stopTTS(); clearInterval(this._timer);
     this.disposers.forEach((d) => d()); this.disposers = [];
     this.scene.stop(); sound.play('off');
