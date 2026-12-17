@@ -10,7 +10,7 @@ import { state, changes, listBooks, getBook, saveBook, deleteBook, annotations, 
 import { toast, uid } from './util.js';
 
 const STATE_FIELDS = ['pos', 'progress', 'furthest', 'furthestPos', 'lastRead', 'timeRead', 'finished', 'finishedAt', 'prefs', 'rating', 'review', 'favorite', 'reviewedAt', 'chapterTitle', 'pagesRead'];
-const META_FIELDS = ['title', 'author', 'format', 'size', 'pages', 'chapterLens', 'lang', 'fileName', 'added', 'logOnly', 'totalPages'];
+const META_FIELDS = ['title', 'author', 'format', 'size', 'pages', 'chapterLens', 'lang', 'fileName', 'added', 'logOnly', 'totalPages', 'kindleOnly'];
 const MAX_UPLOAD = 50 * 1024 * 1024; // free-plan file limit
 const ts = (iso) => (iso ? new Date(iso).getTime() : 0);
 const iso = (ms) => new Date(ms || Date.now()).toISOString();
@@ -45,8 +45,10 @@ class Cloud extends EventTarget {
     changes.addEventListener('book-deleted', (e) => this._queueDelete('book', e.detail));
     changes.addEventListener('annot-deleted', (e) => this._queueDelete('annot', e.detail));
     addEventListener('online', () => this.sync({ quiet: true }));
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - this.lastSync > 60000) this.sync({ quiet: true }); });
-    setInterval(() => this.sync({ quiet: true }), 3 * 60 * 1000);
+    // sync when you come back to the app, and push your place right away when you leave it
+    document.addEventListener('visibilitychange', () => { if (document.hidden || Date.now() - this.lastSync > 5000) this.sync({ quiet: true }); });
+    addEventListener('pagehide', () => this.sync({ quiet: true }));
+    setInterval(() => this.sync({ quiet: true }), 60 * 1000);
     if (this.user) await this.afterSignIn({ initial: true });
   }
 
@@ -296,6 +298,13 @@ class Cloud extends EventTarget {
       for (const p of data || []) this.profileCache.set(p.id, p);
     }
     return Object.fromEntries([...new Set(ids)].map((id) => [id, this.profileCache.get(id) || { id, display_name: 'Someone', color: '#888' }]));
+  }
+
+  /** Your own latest place in a book, as saved by any of your devices. */
+  async myState(bookId) {
+    if (!this.linked || !navigator.onLine) return null;
+    const { data } = await this.sb.from('book_state').select('state, updated_at').eq('book_id', bookId).eq('user_id', this.user.id).maybeSingle();
+    return data ? { ...data.state, at: ts(data.updated_at) } : null;
   }
 
   /** What co-readers have shared about a book: their place, rating, review and shared notes. */

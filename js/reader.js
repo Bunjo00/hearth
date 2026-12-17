@@ -164,11 +164,25 @@ export class Reader {
   }
 
   // ---------------- co-readers (shared spaces) ----------------
+  /** If another of your devices is further along, or read more recently, offer to jump there. */
+  async _checkOtherDevice() {
+    try {
+      const r = await cloud.myState(this.book.id);
+      if (!r?.pos || r.at <= (this.book.stateUpdatedAt || 0) + 2000) return;
+      const here = this.book.pos || {}, there = r.pos;
+      if (JSON.stringify(here) === JSON.stringify(there)) return;
+      const pct = Math.round((r.progress || 0) * 100);
+      toast(`You read to ${pct}%${r.chapterTitle ? ' · ' + r.chapterTitle : ''} on another device`, { ms: 9000, action: { label: 'Jump there', run: () => this.goto(there) } });
+    } catch {}
+  }
   async _loadCoReaders() {
+    this._checkOtherDevice();
+    this._vis = () => { if (!document.hidden) { this._checkOtherDevice(); this._refreshCo(); } };
+    document.addEventListener('visibilitychange', this._vis);
     if (!cloud.linked || !navigator.onLine) return;
     // notes are shared with your spaces unless you turn it off for this book
     if (this.book.prefs.shareNotes === undefined) { this.book.prefs.shareNotes = true; await saveBook(this.book); cloud.setNotesShared(this.book.id, true).catch(() => {}); }
-    clearInterval(this._coTimer); this._coTimer = setInterval(() => { if (!document.hidden) this._refreshCo(); }, 45000);
+    clearInterval(this._coTimer); document.removeEventListener('visibilitychange', this._vis); this._coTimer = setInterval(() => { if (!document.hidden) this._refreshCo(); }, 45000);
     await this._refreshCo();
   }
   async _refreshCo() {
