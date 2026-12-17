@@ -65,9 +65,12 @@ Everyone who opens the link gets their own private library stored in their own b
 - You can filter the shelf by favourites or rated books, and sort it by your rating.
 
 **Ambience**
-- **✨ Auto ambience**: Hearth reads the words on each page (rain, fire, the sea, snow, forest, night…) and fades in matching sounds and scenes as the story moves.
-- Soundscapes made live in the browser: rain, fireplace, ocean waves, forest, summer night, brown noise.
-- Scenes drifting around the page: rain, snow, fireflies, sunlit dust, falling leaves.
+- **✨ Auto ambience**: Hearth reads the words on each page, picking up the weather (rain, storms, snow, the sea…), places (caves, cafés, libraries) and feelings (spooky, cheerful, sad, tense, romantic, magical, battle), and fades in matching sounds and scenes as the story moves.
+- 18 soundscapes made live in the browser, no audio files:
+  - **Nature**: rain, thunderstorm, howling wind, fireplace, ocean, forest birds, summer night, dripping cave.
+  - **Moods**: cheerful music box, melancholy piano, eerie drones and creaks, suspense heartbeat, romance, magic bells, adventure drums.
+  - **Places**: busy café, quiet library clock, brown noise.
+- Scenes drifting over (or behind) the page: rain, snow, fireflies, sunlit dust, falling leaves, fog, sparkles, petals and rising embers.
 
 **Safety of your data**
 - Everything is stored in the browser's IndexedDB on your device.

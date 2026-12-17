@@ -491,3 +491,5 @@ html.dark .reader:not([data-scene-pos=behind]) .scene { opacity: .38; }
 .reader[data-scene-pos=behind] .r-view .fv-viewport:not(.turn-snap) { background: color-mix(in srgb, var(--page) 80%, transparent); backdrop-filter: blur(1.5px); }
 .reader[data-scene-pos=behind] .pv-viewport:not(.turn-snap) { background: transparent; }
 .flip-strip { opacity: var(--leaf-o, 1); }
+.amb-group { font-size: 11px; color: var(--muted); margin: 6px 0 4px; }
+.amb-pop .amb { font-size: 12.5px; padding: 8px 9px; }

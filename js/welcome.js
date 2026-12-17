@@ -36,7 +36,7 @@ There are also **Warmth** (a night-light glow) and **Dim** sliders for reading l
 
 Tap the **leaf** to add a soundscape — rain, a fireplace, ocean waves, a forest, a summer night or brown noise. Each one is generated live, so it never loops awkwardly.
 
-Switch on **✨ Auto** and Hearth listens to the story instead: when the page talks about rain, a crackling fire, the sea or falling snow, the sounds and scenes change to match.
+Switch on **✨ Auto** and Hearth listens to the story instead: when the page talks about rain, a crackling fire or the sea, or turns spooky, joyful, sad, tense, romantic or magical, the sounds and scenes change to match.
 
 Pick a **scene** too: soft rain, snow, fireflies, sunlit dust or falling leaves drift in the space around your page.
 

@@ -717,12 +717,12 @@ export class Reader {
 
   ambientPop(anchor) {
     const S = state.settings;
-    const grid = (key, items) => el('div.amb-grid', items.map((s) => el('button.amb' + (S[key] === s.id && !S.autoAmbience ? '.on' : ''), { onclick: (e) => { if (S.autoAmbience) { setSetting('autoAmbience', false); autoSeg.querySelectorAll('button').forEach((b, i) => b.classList.toggle('on', i === 0)); toast('Auto ambience off — playing your choice', { ms: 1600 }); } setSetting(key, s.id); [...e.currentTarget.parentNode.children].forEach((b) => b.classList.toggle('on', b === e.currentTarget)); } }, s.label)));
+    const grid = (key, items) => el('div.amb-grid', items.map((s) => el('button.amb' + (S[key] === s.id && !S.autoAmbience ? '.on' : ''), { onclick: (e) => { if (S.autoAmbience) { setSetting('autoAmbience', false); autoSeg.querySelectorAll('button').forEach((b, i) => b.classList.toggle('on', i === 0)); toast('Auto ambience off — playing your choice', { ms: 1600 }); } setSetting(key, s.id); const me = e.currentTarget; me.closest('.pop-sec').querySelectorAll('.amb').forEach((b) => b.classList.toggle('on', b === me)); } }, s.label)));
     const vol = el('input', { type: 'range', min: 0, max: 1, step: 0.01, value: S.volume, oninput: (e) => setSetting('volume', +e.target.value) });
     const autoSeg = el('div.seg', [[false, 'Manual'], [true, '✨ Auto — match the story']].map(([v, l]) => el('button' + (!!S.autoAmbience === v ? '.on' : ''), { onclick: (e) => { setSetting('autoAmbience', v); [...e.target.parentNode.children].forEach((b) => b.classList.toggle('on', b === e.target)); if (v) e.target.closest('.popover').querySelectorAll('.amb.on').forEach((b) => b.classList.remove('on')); } }, l)));
     this._floating(anchor, [
       el('div.pop-sec', el('label', 'Mode'), autoSeg, el('div.hint', 'Auto reads the words on each page — rain, fire, the sea, snow, forest, night — and fades in matching sounds and scenes.')),
-      el('div.pop-sec', el('label', 'Soundscape'), grid('sound', SOUNDS), el('div.range-row', el('span', { html: icon('speaker', 16) }), vol)),
+      el('div.pop-sec', el('label', 'Soundscape'), ['Nature', 'Moods', 'Places'].map((gname) => [el('div.amb-group', gname), grid('sound', SOUNDS.filter((x) => x.group === gname))]), el('div.range-row', el('span', { html: icon('speaker', 16) }), vol)),
       el('div.pop-sec', el('label', 'Scene'), grid('scene', SCENES),
         el('div.seg', [[false, 'Over the page'], [true, 'Behind the page']].map(([v, l]) => el('button' + (!!S.sceneBehind === v ? '.on' : ''), { onclick: (e) => { setSetting('sceneBehind', v); this._applyLook(); [...e.target.parentNode.children].forEach((b) => b.classList.toggle('on', b === e.target)); } }, l)))),
     ], 'amb-pop');
