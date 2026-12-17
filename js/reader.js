@@ -67,6 +67,8 @@ export class Reader {
     this.root = el('div.reader' + (this.isPdf ? '.is-pdf' : '.is-flow'));
     this.chapLabel = el('div.t2');
     this.bmBtn = iconBtn('bookmark', 'Bookmark this page (B)', () => this.toggleBookmark());
+    this.root.addEventListener('mousemove', (e) => { const r = this.root.classList; r.toggle('peek-top', e.clientY < 70); r.toggle('peek-bottom', e.clientY > innerHeight - 80); });
+    this.root.addEventListener('mouseleave', () => this.root.classList.remove('peek-top', 'peek-bottom'));
     this.top = el('header.r-top',
       iconBtn('back', 'Back to library (Esc)', () => this.close()),
       el('div.r-title', el('div.t1', b.title), this.chapLabel),
@@ -449,9 +451,14 @@ export class Reader {
     if (!r.toString().trim()) return null;
     return r;
   }
+  _overlapping(start, end) {
+    return this.annots.filter((x) => x.type === 'highlight' && x.chapter === this.engine.chapter && x.start < end && x.end > start);
+  }
   _maybeSelectionPop() {
     const r = this._selRange(); if (!r) return;
     const rect = r.getBoundingClientRect();
+    let hit = [];
+    if (!this.isPdf) { try { const o = this.engine.selectionOffsets(r); hit = this._overlapping(o.start, o.end); } catch {} }
     const colors = el('div.pop-colors', COLORS.map((c) => el('button.dot.hl-' + c, { title: `Highlight ${c}`, onclick: () => this._createHighlight(r, { color: c }) })));
     this._showPop(rect, [colors, el('div.pop-actions',
       this._popBtn('note', 'Note', () => this._createHighlight(r, { withNote: true })),
@@ -460,6 +467,7 @@ export class Reader {
       this._popBtn('copy', 'Copy', () => { navigator.clipboard?.writeText(r.toString()); toast('Copied'); this._hidePop(); }),
       !this.isPdf ? this._popBtn('speaker', 'Read', () => { const o = this.engine.selectionOffsets(r); this._hidePop(); getSelection().removeAllRanges(); this.startTTS(o.start); }) : null,
       this._popBtn('search', 'Find', () => { const t = r.toString().trim().slice(0, 80); this._hidePop(); this.togglePanel('search', t); }),
+      hit.length ? this._popBtn('trash', hit.length > 1 ? `Remove ${hit.length}` : 'Unhighlight', async () => { getSelection().removeAllRanges(); this._hidePop(); await this._removeMany(hit); }) : null,
     )]);
   }
   _popBtn(ic, label, fn) { return el('button.pop-btn', { onclick: fn, title: label }, el('span', { html: icon(ic, 18) }), el('small', label)); }
@@ -487,10 +495,22 @@ export class Reader {
     } else {
       const { start, end } = this.engine.selectionOffsets(range);
       a = { type: 'highlight', bookId: this.book.id, chapter: this.engine.chapter, start, end, text: range.toString().replace(/\s+/g, ' ').trim(), color, loc: { chapter: this.engine.chapter, offset: start }, where: this.loc?.chapterTitle || '' };
+      // one layer only: fold any of my highlights this touches into a single highlight
+      const over = this._overlapping(start, end);
+      if (over.length) {
+        const keep = over[0];
+        a.start = Math.min(start, ...over.map((o) => o.start)); a.end = Math.max(end, ...over.map((o) => o.end));
+        const r2 = this.engine.rangeFor(a.start, a.end); if (r2) a.text = r2.toString().replace(/\s+/g, ' ').trim();
+        a.note = over.map((o) => o.note).filter(Boolean).join('\n\n') || undefined;
+        Object.assign(keep, { start: a.start, end: a.end, text: a.text, color, note: a.note, loc: { chapter: keep.chapter, offset: a.start } });
+        for (const o of over.slice(1)) { if (o.audioId && !keep.audioId) { keep.audioId = o.audioId; keep.duration = o.duration; } await deleteAnnot({ ...o, audioId: o.audioId === keep.audioId ? undefined : o.audioId }); }
+        this.annots = this.annots.filter((x) => !over.slice(1).includes(x));
+        a = keep;
+      }
     }
     a.snippet = !!snippet;
     getSelection().removeAllRanges(); this._hidePop();
-    await saveAnnot(a); this.annots.push(a); this.engine.refreshHighlights();
+    await saveAnnot(a); if (!this.annots.includes(a)) this.annots.push(a); this.engine.refreshHighlights();
     if (withNote) await this._editNote(a);
     if (withVoice) await this._recordFor(a);
     if (snippet) snippetCard(a, this.book);
@@ -532,6 +552,11 @@ export class Reader {
         this._popBtn('trash', 'Remove', async () => { this._hidePop(); await this._removeAnnot(a); }))]);
   }
 
+  async _removeMany(list) {
+    for (const a of list) await deleteAnnot(a);
+    this.annots = this.annots.filter((x) => !list.includes(x)); this.engine.refreshHighlights(); this._refreshPanel();
+    toast(list.length > 1 ? `Removed ${list.length} highlights` : 'Highlight removed', { action: { label: 'Undo', run: async () => { for (const a of list) { delete a.audioId; await saveAnnot(a); this.annots.push(a); } this.engine.refreshHighlights(); this._refreshPanel(); } } });
+  }
   async _removeAnnot(a) {
     await deleteAnnot(a); this.annots = this.annots.filter((x) => x.id !== a.id);
     this.engine.refreshHighlights(); this._refreshPanel(); this._updateBookmarkBtn();

@@ -592,3 +592,5 @@ mark.hl.hl-other { background: transparent; border-bottom: 2px dotted var(--oc, 
 .log-pages{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .log-steps{display:flex;gap:6px;margin:8px 0;flex-wrap:wrap}
 .log-progress .pbar{margin:6px 0 4px}
+mark.hl mark.hl { background: none !important; box-shadow: none !important; }
+.reader.immersive.peek-top .r-top, .reader.immersive.peek-bottom .r-bottom { opacity: 1; transform: none; pointer-events: auto; }

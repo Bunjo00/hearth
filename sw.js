@@ -1,5 +1,5 @@
 // Offline support: cache the app itself (your books live in IndexedDB, not here).
-const VERSION = 'hearth-v14';
+const VERSION = 'hearth-v15';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/util.js', 'js/db.js', 'js/state.js', 'js/formats.js', 'js/covers.js', 'js/flow.js', 'js/pdfview.js',

@@ -276,8 +276,9 @@ export class Library {
       b.totalPages = Math.max(0, +total.value || 0); b.pagesRead = Math.max(0, Math.min(+read.value || 0, b.totalPages || Infinity)); read.value = b.pagesRead;
       b.progress = b.totalPages ? b.pagesRead / b.totalPages : 0; b.furthest = Math.max(b.furthest || 0, b.progress);
       const done = !!b.totalPages && b.pagesRead >= b.totalPages; if (done && !b.finished) { b.finished = true; b.finishedAt = Date.now(); toast('Finished! 🎉 Rate it below'); } else if (!done && b.finished && b.pagesRead) b.finished = false;
-      touchMeta(b); await saveBook(b); show();
+      if (!b.shared) touchMeta(b); await saveBook(b); show();
     };
+    if (b.shared) total.disabled = true;
     read.addEventListener('change', save); total.addEventListener('change', save); show();
     const step = (n) => el('button.btn.small.ghost', { onclick: () => { read.value = Math.max(0, (+read.value || 0) + n); save(); } }, (n > 0 ? '+' : '') + n);
     return el('div.log-progress', el('label.lbl', 'Your progress'), el('div.log-pages', el('div', el('label.lbl', 'Pages read'), read), el('div', el('label.lbl', 'of'), total)),
