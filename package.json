@@ -1,0 +1,10 @@
+{
+  "name": "hearth",
+  "version": "1.0.0",
+  "description": "A calm, private, offline home for your books: EPUB, PDF and text reader with highlights, notes, voice memos, themes and ambience.",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "lan": "node server.js --lan"
+  }
+}

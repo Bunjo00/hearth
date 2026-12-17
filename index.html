@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Hearth — your books</title>
+  <meta name="description" content="A calm, private home for your books. Read EPUB, PDF and text with highlights, notes, voice memos and ambient themes.">
+  <meta name="theme-color" content="#f4f1ea">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/app.css">
+  <script>
+    // paint the saved theme instantly to avoid a flash
+    try { if (matchMedia('(prefers-color-scheme: dark)').matches) document.documentElement.classList.add('dark'); } catch (e) {}
+  </script>
+  <script src="lib/jszip.min.js"></script>
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <noscript>Hearth needs JavaScript to run.</noscript>
+</body>
+</html>

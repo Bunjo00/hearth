@@ -1,0 +1,97 @@
+# Hearth
+
+*A calm, private home for your books.*
+
+Hearth is a reading app that runs in your browser. Put your EPUBs, PDFs and text files on a shelf with covers, and read them with highlights, notes, voice memos, themes and gentle ambience. It needs no account and no cloud. It works offline, and your books never leave your device.
+
+## Run it
+
+You need [Node.js](https://nodejs.org) installed (any recent version). No `npm install` is needed because Hearth has no dependencies.
+
+```bash
+node server.js          # opens http://localhost:8080
+node server.js --lan    # also lets phones/laptops on your Wi-Fi open it
+```
+
+You can also double-click **Start Hearth (Mac).command** or **Start Hearth (Windows).bat**.
+
+If you have no Node, `python3 -m http.server 8080` in this folder works too.
+
+> Opening `index.html` straight from disk (`file://`) won't work. Browsers block the PDF engine there, so use one of the commands above.
+
+### Put it online with GitHub Pages (free)
+
+1. Push this folder to a GitHub repository.
+2. Go to **Settings → Pages**, then under **Source** choose *Deploy from a branch*, pick `main` and `/ (root)`, and save.
+3. After a minute your site is live at `https://<you>.github.io/<repo>/`.
+
+Everyone who opens the link gets their own private library stored in their own browser. Nobody can see anyone else's books. On a phone, use **Add to Home Screen** to install it like an app.
+
+## What it does
+
+**Library**
+- Add EPUB, PDF, TXT, Markdown and HTML files. You can drag and drop them anywhere.
+- Covers are taken from each book automatically. If a book has none, Hearth makes a quiet one. You can also upload your own cover.
+- "Continue reading" card, filters (reading / not started / finished), sorting and search.
+- **Notebook**: every highlight, note and voice memo across all books in one place, and you can search it.
+- **Readers** (profiles): several people can share one device. Each gets their own shelf, notes and progress.
+- Reading stats: minutes today, a daily goal, a streak and a 7-day chart.
+
+**Reading**
+- Pages or continuous scroll. Two-page spread on wide screens, like an open book.
+- Page turns: **Book** (a 3D paper leaf turning on the spine), **Slide**, or **Instant**, with an optional soft paper sound.
+- 8 themes (Paper, Sepia, Sage, Rose, Dusk, Forest, Ocean, Midnight) plus Auto, which follows your device.
+- **Dark pages**: white PDF and scanned pages are turned dark with light text, keeping colours natural. EPUB text always follows the theme, and white-background images can be flipped too. Can be set per book.
+- Fonts, text size, line spacing, margins, justification and hyphenation.
+- **Zoom**: for PDFs use fit page, fit width, `+`/`−` or Ctrl+scroll. In other books those keys change text size, and you can click any image to zoom it.
+- Warmth (night light) and dim sliders.
+- Remembers your exact place down to the sentence, plus the **furthest point** you reached ("Jump to furthest").
+- Time left in the chapter and in the book, based on your reading speed.
+- Table of contents, bookmarks (`B`), full-text search (Ctrl+F) and a position slider.
+- **Read aloud** with a choice of voice and speed. It highlights the current sentence and turns pages for you.
+
+**Your thoughts**
+- Highlights in 5 colours, with notes.
+- **Voice notes**: record yourself on a highlight or anywhere in the book.
+- **Snippets**: turn a quote into a share-ready image card.
+- Export a book's notes as Markdown.
+
+**Ambience**
+- Soundscapes made live in the browser: rain, fireplace, ocean waves, forest, summer night, brown noise.
+- Scenes drifting around the page: rain, snow, fireflies, sunlit dust, falling leaves.
+
+**Safety of your data**
+- Everything is stored in the browser's IndexedDB on your device.
+- Settings → **Back up everything** saves books, covers, notes and recordings in one `.zip`. Drop that zip onto Hearth on any device to restore it.
+- A single book can be shared *with your notes* as a `.hearth.zip`.
+
+## Keyboard
+
+| Key | Action |
+| --- | --- |
+| `→` / `←`, Space | Turn page |
+| `B` | Bookmark |
+| `F` | Full screen |
+| `+` / `−` | Zoom / text size |
+| Ctrl+F | Search in book |
+| Esc | Close / back to library |
+
+## Project layout
+
+```
+index.html          app shell
+css/app.css         all styles and themes
+js/app.js           startup and routing
+js/library.js       shelf, notebook, details, profiles, settings
+js/reader.js        reading screen, highlights, notes, read-aloud
+js/flow.js          EPUB/text pagination engine
+js/pdfview.js       PDF engine (pdf.js)
+js/turn.js          page-turn effects
+js/ambient.js       soundscapes and scenes
+js/formats.js       importing EPUB / PDF / TXT / MD
+js/state.js, db.js  settings, profiles, storage
+lib/                pdf.js and JSZip, bundled so it works offline
+server.js           tiny local server (no dependencies)
+```
+
+Uses [pdf.js](https://mozilla.github.io/pdf.js/) (Apache-2.0) and [JSZip](https://stuk.github.io/jszip/) (MIT).

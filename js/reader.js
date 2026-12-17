@@ -1,0 +1,718 @@
+// The reading screen.
+import { el, $, $$, icon, iconBtn, toast, modal, promptDialog, confirmDialog, clamp, debounce, fmtDuration, timeAgo, download, safeName, escapeHtml } from './util.js';
+import { state, setSetting, onSettings, THEMES, FONTS, currentTheme, getBook, saveBook, getBookFile, annotations, saveAnnot, deleteAnnot, saveAudio, getAudio, addReadingTime } from './state.js';
+import { openBook } from './formats.js';
+import { FlowView } from './flow.js';
+import { PdfView } from './pdfview.js';
+import { turnPage, pageSound } from './turn.js';
+import { sound, Scene, SOUNDS, SCENES } from './ambient.js';
+import { recordVoice, voicePlayer } from './voice.js';
+import { snippetCard } from './snippet.js';
+import { exportNotesMarkdown } from './exporter.js';
+
+const COLORS = ['yellow', 'green', 'blue', 'pink', 'purple'];
+const MARGINS = { narrow: 22, normal: 48, wide: 84 };
+
+export class Reader {
+  constructor(onClose) { this.onClose = onClose; this.disposers = []; this.annots = []; }
+
+  on(target, ev, fn, opts) { target.addEventListener(ev, fn, opts); this.disposers.push(() => target.removeEventListener(ev, fn, opts)); }
+
+  async open(id, startPos) {
+    this.book = await getBook(id);
+    if (!this.book) throw new Error('Book not found');
+    const blob = await getBookFile(id);
+    this.annots = await annotations(id);
+    this.opened = await openBook(this.book, blob);
+    this.isPdf = this.opened.kind === 'pdf';
+    this.book.prefs ||= {};
+    this._build();
+    const S = state.settings;
+    const getHl = () => this.annots.filter((a) => a.type === 'highlight');
+    if (this.isPdf) {
+      this.engine = new PdfView(this.view, this.opened, this.book, { onLocation: (l) => this._onLoc(l), getHighlights: getHl });
+      this.engine.setLayout({ mode: S.mode, spread: S.spread, fit: this.book.prefs.fit || 'page', zoom: this.book.prefs.zoom || 1 });
+    } else {
+      this.engine = new FlowView(this.view, this.opened, this.book, { onLocation: (l) => this._onLoc(l), getHighlights: getHl, onLink: (r) => this.goto(r) });
+      this._applyTypography();
+      this.engine.setLayout({ mode: S.mode, spread: this._spreadFor() });
+    }
+    this._applyLook();
+    await new Promise((r) => requestAnimationFrame(r));
+    const pos = startPos || this.book.pos;
+    await this.engine.goto(this.isPdf ? { page: pos?.page || 0 } : { chapter: pos?.chapter || 0, offset: pos?.offset ?? null });
+    this.book.lastRead = Date.now(); saveBook(this.book);
+    this._bind();
+    this.scene.set(S.scene); if (S.sound !== 'off') sound.play(S.sound);
+    this._timer = setInterval(() => this._tickTime(), 15000);
+    this.lastActive = Date.now();
+    if (this.book.furthest > (this.book.progress || 0) + 0.02) this._updateFurthest();
+  }
+
+  // ---------------- DOM ----------------
+  _build() {
+    const b = this.book;
+    this.root = el('div.reader' + (this.isPdf ? '.is-pdf' : '.is-flow'));
+    this.chapLabel = el('div.t2');
+    this.bmBtn = iconBtn('bookmark', 'Bookmark this page (B)', () => this.toggleBookmark());
+    this.top = el('header.r-top',
+      iconBtn('back', 'Back to library (Esc)', () => this.close()),
+      el('div.r-title', el('div.t1', b.title), this.chapLabel),
+      el('div.r-actions',
+        iconBtn('list', 'Contents & notes', () => this.togglePanel('contents')),
+        iconBtn('search', 'Search in book', () => this.togglePanel('search')),
+        this.bmBtn,
+        iconBtn('speaker', 'Read aloud', () => (this.tts ? this.stopTTS() : this.startTTS())),
+        iconBtn('leaf', 'Ambience: sounds & scenes', (e) => this.ambientPop(e.currentTarget)),
+        iconBtn('type', 'Display settings', (e) => this.settingsPop(e.currentTarget)),
+        iconBtn('expand', 'Full screen (F)', () => this.fullscreen())));
+    this.sceneCanvas = el('canvas.scene');
+    this.view = el('div.r-view');
+    this.prevBtn = el('button.r-nav.prev', { title: 'Previous page', html: icon('back', 26), onclick: () => this.turn(-1) });
+    this.nextBtn = el('button.r-nav.next', { title: 'Next page', html: icon('next', 26), onclick: () => this.turn(1) });
+    this.stage = el('main.r-stage', this.sceneCanvas, this.view, this.prevBtn, this.nextBtn);
+    this.leftMeta = el('span'); this.rightMeta = el('span');
+    this.slider = el('input.r-slider', { type: 'range', min: 0, max: 1000, value: 0, 'aria-label': 'Position in book' });
+    this.sliderTip = el('div.slider-tip');
+    this.furthestBtn = el('button.chip.furthest', { onclick: () => this.gotoFurthest(), hidden: true });
+    this.bottom = el('footer.r-bottom', el('div.r-meta', this.leftMeta, this.furthestBtn, this.rightMeta), el('div.slider-wrap', this.slider, this.sliderTip));
+    this.panel = el('aside.r-panel');
+    this.warm = el('div.overlay-warm'); this.dimmer = el('div.overlay-dim');
+    this.ttsBar = el('div.tts-bar', { hidden: true });
+    this.root.append(this.top, this.stage, this.bottom, this.panel, this.ttsBar, this.warm, this.dimmer);
+    document.body.append(this.root);
+    this.scene = new Scene(this.sceneCanvas);
+  }
+
+  _spreadFor() {
+    const S = state.settings;
+    if (S.mode === 'scroll') return 'single';
+    if (S.spread === 'double') return 'double';
+    if (S.spread === 'single') return 'single';
+    const w = this.stage.clientWidth, h = this.stage.clientHeight;
+    return w > 1050 && w > h * 1.15 ? 'double' : 'single';
+  }
+
+  _applyTypography() {
+    const S = state.settings, r = this.root.style;
+    r.setProperty('--rfont', (FONTS.find((f) => f.id === S.font) || FONTS[0]).css);
+    r.setProperty('--rsize', S.size + 'px');
+    r.setProperty('--rline', S.line);
+    r.setProperty('--rmargin', MARGINS[S.margin] + 'px');
+    r.setProperty('--ralign', S.justify ? 'justify' : 'left');
+    r.setProperty('--rhyph', S.hyphens ? 'auto' : 'manual');
+    if (this.book.lang) this.view.lang = this.book.lang;
+    const sp = this._spreadFor();
+    this.view.classList.toggle('two', sp === 'double');
+    this.view.classList.toggle('scrolling', S.mode === 'scroll');
+  }
+
+  _darkMode() {
+    const pref = this.book.prefs.dark || 'auto';
+    if (pref !== 'auto') return pref;
+    const t = currentTheme();
+    return t.dark ? (this.isPdf ? 'invert' : 'dim') : t.id === 'sepia' ? 'sepia' : 'off';
+  }
+  _applyLook() {
+    const S = state.settings;
+    this.root.dataset.dark = this._darkMode();
+    this.warm.style.opacity = S.warmth / 100 * 0.45;
+    this.dimmer.style.opacity = S.dim / 100 * 0.6;
+    this.root.dataset.flip = S.flip;
+  }
+
+  // ---------------- location ----------------
+  _onLoc(loc) {
+    this.loc = loc;
+    const b = this.book;
+    this.chapLabel.textContent = this.isPdf ? '' : loc.chapterTitle || '';
+    const S = state.settings;
+    let left, right;
+    if (this.isPdf) {
+      const mins = loc.pagesLeft * 1.4;
+      left = `Page ${loc.page + 1} of ${loc.pages}`;
+      right = `${Math.round(loc.percent * 100)}%${loc.pagesLeft ? ` · ~${fmtDuration(mins * 60)} left` : ''}`;
+    } else {
+      const cpm = S.wpm * 5.6;
+      const lens = b.chapterLens || [];
+      const after = lens.slice(loc.chapter + 1).reduce((x, y) => x + y, 0);
+      const chMin = loc.remainingChars / cpm, bookMin = (after + loc.remainingChars) / cpm;
+      left = loc.pagesLeft > 0 ? `${loc.pagesLeft} page${loc.pagesLeft > 1 ? 's' : ''} left in chapter · ~${fmtDuration(Math.max(60, chMin * 60))}` : (loc.chapter < this.opened.chapters.length - 1 ? 'Last page of chapter' : 'End of book');
+      right = `${Math.round(loc.percent * 100)}%${bookMin > 1 ? ` · ~${fmtDuration(bookMin * 60)} in book` : ''}`;
+    }
+    this.leftMeta.textContent = left; this.rightMeta.textContent = right;
+    if (!this.scrubbing) this.slider.value = Math.round(loc.percent * 1000);
+    this.slider.style.setProperty('--p', loc.percent * 100 + '%');
+    this.prevBtn.disabled = !this.engine.canStep(-1);
+    this.nextBtn.disabled = !this.engine.canStep(1);
+    // save
+    b.pos = this.isPdf ? { page: loc.page } : { chapter: loc.chapter, offset: loc.offset };
+    b.progress = loc.percent; b.chapterTitle = this.isPdf ? `Page ${loc.page + 1}` : loc.chapterTitle;
+    if (loc.percent > (b.furthest || 0)) { b.furthest = loc.percent; b.furthestPos = b.pos; }
+    if (loc.percent >= 0.999 && !b.finished) { b.finished = true; b.finishedAt = Date.now(); toast('You finished the book. Lovely.'); }
+    b.lastRead = Date.now();
+    this._save();
+    this._updateBookmarkBtn();
+    this._updateFurthest();
+    if (this.panelTab === 'contents') this._markCurrentToc();
+  }
+  _save = debounce(() => saveBook(this.book), 600);
+
+  _updateFurthest() {
+    const b = this.book, cur = this.loc?.percent ?? b.progress;
+    const show = b.furthestPos && b.furthest - cur > 0.015;
+    this.furthestBtn.hidden = !show;
+    if (show) this.furthestBtn.innerHTML = `${icon('next', 14)} Jump to furthest · ${Math.round(b.furthest * 100)}%`;
+  }
+  async gotoFurthest() { const p = this.book.furthestPos; if (p) await this.goto(p); }
+
+  async goto(pos) {
+    this._hidePop();
+    if (this.isPdf) await this.engine.goto({ page: pos.page ?? 0 });
+    else await this.engine.goto({ chapter: pos.chapter ?? 0, offset: pos.offset ?? null, anchor: pos.anchor || null });
+  }
+
+  percentToPos(p) {
+    if (this.isPdf) return { page: Math.round(p * (this.engine.pages - 1)) };
+    const lens = this.book.chapterLens || []; const total = lens.reduce((a, b) => a + b, 0);
+    let acc = 0;
+    for (let i = 0; i < lens.length; i++) {
+      if (acc + lens[i] >= p * total || i === lens.length - 1) return { chapter: i, offset: Math.max(0, Math.round(p * total - acc)) };
+      acc += lens[i];
+    }
+    return { chapter: 0, offset: 0 };
+  }
+
+  // ---------------- turning ----------------
+  async turn(dir) {
+    if (this.turning) { this._queued = dir; return; }
+    if (!this.engine.canStep(dir)) { this.stage.animate([{ transform: 'translateX(0)' }, { transform: `translateX(${-dir * 8}px)` }, { transform: 'translateX(0)' }], { duration: 260 }); return; }
+    this.turning = true; this._hidePop(); getSelection().removeAllRanges();
+    const S = state.settings;
+    const style = S.mode === 'scroll' ? 'none' : S.flip;
+    if (S.pageSound && style !== 'none') pageSound(0.6);
+    const spread = this.isPdf ? this.engine.spread : this.engine.columns === 2;
+    try { await turnPage(this.view, this.engine.viewport, dir, style, () => this.engine.step(dir), spread); }
+    catch (e) { console.error(e); }
+    this.turning = false;
+    if (this._queued) { const q = this._queued; this._queued = 0; this.turn(q); }
+  }
+
+  // ---------------- events ----------------
+  _bind() {
+    const S = () => state.settings;
+    this.on(window, 'keydown', (e) => {
+      if (e.target.closest?.('input,textarea,select,[contenteditable]') || $('.modal-wrap')) return;
+      this.lastActive = Date.now();
+      const k = e.key;
+      if ((e.ctrlKey || e.metaKey) && (k === 'f' || k === 'F')) { e.preventDefault(); this.togglePanel('search'); return; }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (k === 'ArrowRight' || k === 'PageDown' || (k === ' ' && !e.shiftKey && S().mode !== 'scroll')) { e.preventDefault(); this.turn(1); }
+      else if (k === 'ArrowLeft' || k === 'PageUp' || (k === ' ' && e.shiftKey && S().mode !== 'scroll')) { e.preventDefault(); this.turn(-1); }
+      else if (k === 'Escape') { if (this._pop) this._hidePop(); else if (this.panel.classList.contains('open')) this.togglePanel(); else this.close(); }
+      else if (k === 'b' || k === 'B') this.toggleBookmark();
+      else if (k === 'f' || k === 'F') this.fullscreen();
+      else if (k === '+' || k === '=') this.zoom(1);
+      else if (k === '-' || k === '_') this.zoom(-1);
+    });
+    // taps & swipes
+    let down = null;
+    this.on(this.stage, 'pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, t: Date.now(), type: e.pointerType }; this.lastActive = Date.now(); });
+    this.on(this.stage, 'pointerup', (e) => {
+      if (!down) return; const dx = e.clientX - down.x, dy = e.clientY - down.y, dt = Date.now() - down.t; const d0 = down; down = null;
+      if (e.target.closest('.r-nav, .popover, button, a, input')) return;
+      const sel = getSelection();
+      if (sel && !sel.isCollapsed && sel.toString().trim()) { setTimeout(() => this._maybeSelectionPop(), 10); return; }
+      if (d0.type !== 'mouse' && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5 && dt < 700 && S().mode !== 'scroll') { this.turn(dx < 0 ? 1 : -1); return; }
+      if (Math.hypot(dx, dy) > 8 || dt > 500) return;
+      // highlight hit?
+      const hit = this._highlightAt(e);
+      if (hit) { this._highlightPop(hit, e); return; }
+      if (this._pop) { this._hidePop(); return; }
+      const img = e.target.closest('.fv-flow img, .fv-flow svg');
+      if (img) { this._lightbox(img); return; }
+      const r = this.stage.getBoundingClientRect(); const x = (e.clientX - r.left) / r.width;
+      if (S().mode === 'scroll') { if (x > 0.3 && x < 0.7) this.root.classList.toggle('immersive'); return; }
+      if (x < 0.28) this.turn(-1); else if (x > 0.72) this.turn(1); else this.root.classList.toggle('immersive');
+    });
+    // wheel: turn pages in paged mode; ctrl/pinch = zoom
+    let acc = 0, lastWheel = 0;
+    this.on(this.stage, 'wheel', (e) => {
+      this.lastActive = Date.now();
+      if (e.ctrlKey || e.metaKey) { e.preventDefault(); acc += e.deltaY; if (Math.abs(acc) > 40) { this.zoom(acc < 0 ? 1 : -1, 0.1); acc = 0; } return; }
+      if (S().mode === 'scroll' || e.target.closest('.r-panel, .popover')) return;
+      if (this.isPdf) { const sc = this.engine.scroller; if (sc.scrollHeight > sc.clientHeight + 2) { const atBottom = sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 2, atTop = sc.scrollTop <= 0; if ((e.deltaY > 0 && !atBottom) || (e.deltaY < 0 && !atTop)) return; } }
+      e.preventDefault();
+      const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      acc += d;
+      if (Math.abs(acc) > 60 && Date.now() - lastWheel > 450) { lastWheel = Date.now(); this.turn(acc > 0 ? 1 : -1); acc = 0; }
+      clearTimeout(this._wt); this._wt = setTimeout(() => (acc = 0), 200);
+    }, { passive: false });
+    this.on(document, 'selectionchange', debounce(() => { if (!down) this._maybeSelectionPop(); }, 350));
+    this.on(document, 'pointermove', () => (this.lastActive = Date.now()), { passive: true });
+    // slider
+    this.on(this.slider, 'input', () => {
+      this.scrubbing = true;
+      const p = this.slider.value / 1000; this.slider.style.setProperty('--p', p * 100 + '%');
+      const pos = this.percentToPos(p);
+      this.sliderTip.textContent = this.isPdf ? `Page ${pos.page + 1}` : `${Math.round(p * 100)}% · ${this.opened.chapters[pos.chapter]?.title || ''}`;
+      this.sliderTip.style.left = p * 100 + '%'; this.sliderTip.classList.add('show');
+    });
+    this.on(this.slider, 'change', async () => { this.sliderTip.classList.remove('show'); await this.goto(this.percentToPos(this.slider.value / 1000)); this.scrubbing = false; });
+    // resize → re-decide two-page spread
+    const ro = new ResizeObserver(debounce(() => {
+      if (this.isPdf) return;
+      const sp = this._spreadFor();
+      if ((sp === 'double') !== this.view.classList.contains('two')) { this.view.classList.toggle('two', sp === 'double'); this.engine.setLayout({ mode: state.settings.mode, spread: sp }); }
+    }, 150));
+    ro.observe(this.stage); this.disposers.push(() => ro.disconnect());
+    this.disposers.push(onSettings((k) => this._settingChanged(k)));
+    this.on(document, 'visibilitychange', () => { if (document.hidden) saveBook(this.book); });
+  }
+
+  _settingChanged(k) {
+    const S = state.settings;
+    if (['font', 'size', 'line', 'margin', 'justify', 'hyphens'].includes(k) && !this.isPdf) { this._applyTypography(); requestAnimationFrame(() => this.engine.relayout()); }
+    if (k === 'mode' || k === 'spread') {
+      if (this.isPdf) { this.engine.setLayout({ mode: S.mode, spread: S.spread }); this.engine.relayout(); }
+      else { this._applyTypography(); this.engine.setLayout({ mode: S.mode, spread: this._spreadFor() }); requestAnimationFrame(() => this.engine.relayout()); }
+    }
+    if (['theme', 'warmth', 'dim', 'flip'].includes(k)) this._applyLook();
+    if (k === 'scene') this.scene.set(S.scene);
+    if (k === 'sound') sound.play(S.sound);
+    if (k === 'volume') sound.setVolume(S.volume);
+  }
+
+  zoom(dir, step) {
+    if (this.isPdf) {
+      const z = clamp((this.book.prefs.zoom || 1) * (dir > 0 ? 1 + (step || 0.15) : 1 / (1 + (step || 0.15))), 0.4, 5);
+      this.book.prefs.zoom = Math.round(z * 100) / 100; this._save();
+      this.engine.setLayout({ zoom: this.book.prefs.zoom });
+      clearTimeout(this._zt); this._zt = setTimeout(() => this.engine.relayout(), 120);
+      toast(`Zoom ${Math.round(this.book.prefs.zoom * 100)}%`, { ms: 900 });
+    } else {
+      setSetting('size', clamp(state.settings.size + dir, 12, 40));
+      toast(`Text size ${state.settings.size}`, { ms: 900 });
+    }
+  }
+  fullscreen() { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.().catch(() => {}); }
+
+  // ---------------- selection & highlights ----------------
+  _selRange() {
+    const sel = getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+    const r = sel.getRangeAt(0);
+    if (!this.view.contains(r.commonAncestorContainer)) return null;
+    if (!r.toString().trim()) return null;
+    return r;
+  }
+  _maybeSelectionPop() {
+    const r = this._selRange(); if (!r) return;
+    const rect = r.getBoundingClientRect();
+    const colors = el('div.pop-colors', COLORS.map((c) => el('button.dot.hl-' + c, { title: `Highlight ${c}`, onclick: () => this._createHighlight(r, { color: c }) })));
+    this._showPop(rect, [colors, el('div.pop-actions',
+      this._popBtn('note', 'Note', () => this._createHighlight(r, { withNote: true })),
+      this._popBtn('mic', 'Voice', () => this._createHighlight(r, { withVoice: true })),
+      this._popBtn('quote', 'Snippet', () => this._createHighlight(r, { snippet: true })),
+      this._popBtn('copy', 'Copy', () => { navigator.clipboard?.writeText(r.toString()); toast('Copied'); this._hidePop(); }),
+      !this.isPdf ? this._popBtn('speaker', 'Read', () => { const o = this.engine.selectionOffsets(r); this._hidePop(); getSelection().removeAllRanges(); this.startTTS(o.start); }) : null,
+      this._popBtn('search', 'Find', () => { const t = r.toString().trim().slice(0, 80); this._hidePop(); this.togglePanel('search', t); }),
+    )]);
+  }
+  _popBtn(ic, label, fn) { return el('button.pop-btn', { onclick: fn, title: label }, el('span', { html: icon(ic, 18) }), el('small', label)); }
+
+  _showPop(rect, content) {
+    this._hidePop();
+    const p = el('div.popover.sel-pop', content);
+    document.body.append(p);
+    const pw = p.offsetWidth, ph = p.offsetHeight;
+    let x = rect.left + rect.width / 2 - pw / 2, y = rect.top - ph - 12;
+    const touch = matchMedia('(pointer: coarse)').matches;
+    if (y < 60 || touch) y = rect.bottom + 14;
+    if (y + ph > innerHeight - 10) y = Math.max(10, rect.top - ph - 12);
+    p.style.left = clamp(x, 8, innerWidth - pw - 8) + 'px'; p.style.top = y + 'px';
+    requestAnimationFrame(() => p.classList.add('in'));
+    this._pop = p;
+  }
+  _hidePop() { this._pop?.remove(); this._pop = null; }
+
+  async _createHighlight(range, { color = 'yellow', withNote, withVoice, snippet } = {}) {
+    let a;
+    if (this.isPdf) {
+      const h = this.engine.selectionToHighlight(range); if (!h) return;
+      a = { type: 'highlight', bookId: this.book.id, page: h.page, rects: h.rects, text: h.text, color, loc: { page: h.page }, where: `Page ${h.page + 1}` };
+    } else {
+      const { start, end } = this.engine.selectionOffsets(range);
+      a = { type: 'highlight', bookId: this.book.id, chapter: this.engine.chapter, start, end, text: range.toString().replace(/\s+/g, ' ').trim(), color, loc: { chapter: this.engine.chapter, offset: start }, where: this.loc?.chapterTitle || '' };
+    }
+    a.snippet = !!snippet;
+    getSelection().removeAllRanges(); this._hidePop();
+    await saveAnnot(a); this.annots.push(a); this.engine.refreshHighlights();
+    if (withNote) await this._editNote(a);
+    if (withVoice) await this._recordFor(a);
+    if (snippet) snippetCard(a, this.book);
+    this._refreshPanel();
+  }
+
+  _highlightAt(e) {
+    const m = e.target.closest?.('mark.hl');
+    if (m) return this.annots.find((a) => a.id === m.dataset.id);
+    if (this.isPdf) {
+      for (const d of this.view.querySelectorAll('.pdf-hl')) {
+        const r = d.getBoundingClientRect();
+        if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) return this.annots.find((a) => a.id === d.dataset.id);
+      }
+    }
+    return null;
+  }
+
+  _highlightPop(a, e) {
+    const rect = { left: e.clientX, right: e.clientX, top: e.clientY - 10, bottom: e.clientY + 10, width: 0 };
+    const colors = el('div.pop-colors', COLORS.map((c) => el('button.dot.hl-' + c + (a.color === c ? '.on' : ''), { title: c, onclick: async () => { a.color = c; await saveAnnot(a); this.engine.refreshHighlights(); this._hidePop(); this._refreshPanel(); } })));
+    const noteView = a.note ? el('div.pop-note', a.note) : null;
+    this._showPop(rect, [colors, noteView,
+      a.audioId ? el('div.pop-voice', voicePlayer(a.audioId, a.duration)) : null,
+      el('div.pop-actions',
+        this._popBtn('note', a.note ? 'Edit note' : 'Note', async () => { this._hidePop(); await this._editNote(a); }),
+        this._popBtn('mic', a.audioId ? 'Re-record' : 'Voice', async () => { this._hidePop(); await this._recordFor(a); }),
+        this._popBtn('quote', 'Snippet', async () => { this._hidePop(); a.snippet = true; await saveAnnot(a); snippetCard(a, this.book); this._refreshPanel(); }),
+        this._popBtn('copy', 'Copy', () => { navigator.clipboard?.writeText(a.text); toast('Copied'); this._hidePop(); }),
+        this._popBtn('trash', 'Remove', async () => { this._hidePop(); await this._removeAnnot(a); }))]);
+  }
+
+  async _removeAnnot(a) {
+    await deleteAnnot(a); this.annots = this.annots.filter((x) => x.id !== a.id);
+    this.engine.refreshHighlights(); this._refreshPanel(); this._updateBookmarkBtn();
+    toast('Removed', { action: { label: 'Undo', run: async () => { delete a.audioId; await saveAnnot(a); this.annots.push(a); this.engine.refreshHighlights(); this._refreshPanel(); this._updateBookmarkBtn(); } } });
+  }
+
+  async _editNote(a) {
+    const v = await promptDialog(a.note ? 'Edit note' : 'Add a note', { value: a.note || '', multiline: true, label: a.text ? `“${a.text.slice(0, 160)}${a.text.length > 160 ? '…' : ''}”` : '', placeholder: 'Your thoughts…' });
+    if (v == null) return;
+    a.note = v.trim(); await saveAnnot(a);
+    if (!this.annots.includes(a)) this.annots.push(a);
+    this.engine.refreshHighlights(); this._refreshPanel();
+  }
+  async _recordFor(a) {
+    const rec = await recordVoice(a.text ? `“${a.text.slice(0, 120)}${a.text.length > 120 ? '…' : ''}”` : 'Voice note');
+    if (!rec) return;
+    if (a.audioId) await deleteAnnot({ id: '__none', audioId: a.audioId }).catch(() => {});
+    a.audioId = await saveAudio(rec.blob); a.duration = rec.duration;
+    await saveAnnot(a); if (!this.annots.includes(a)) this.annots.push(a);
+    this.engine.refreshHighlights(); this._refreshPanel();
+    toast('Voice note saved');
+  }
+  _hereContext() {
+    if (this.isPdf) return { loc: { page: this.loc.page }, where: `Page ${this.loc.page + 1}`, context: '' };
+    const off = this.engine.currentOffset();
+    return { loc: { chapter: this.engine.chapter, offset: off }, where: this.loc?.chapterTitle || '', context: this.engine.textFrom(off, 200).replace(/\s+/g, ' ').trim().slice(0, 140) };
+  }
+  async addNoteHere() { const a = { type: 'note', bookId: this.book.id, ...this._hereContext() }; await this._editNote(a); }
+  async addVoiceHere() { const a = { type: 'voice', bookId: this.book.id, ...this._hereContext() }; await this._recordFor(a); }
+
+  // ---------------- bookmarks ----------------
+  _bookmarkHere() {
+    const bms = this.annots.filter((a) => a.type === 'bookmark');
+    if (this.isPdf) { const g = this.engine._group(this.engine.page); return bms.find((b) => g.includes(b.loc.page)); }
+    if (!this.loc) return null;
+    return bms.find((b) => b.loc.chapter === this.engine.chapter && (state.settings.mode === 'scroll' ? Math.abs(this.engine.offsetToPage(b.loc.offset) - this.engine.clip.scrollTop) < this.engine.H : this.engine.offsetToPage(b.loc.offset) === this.engine.page));
+  }
+  _updateBookmarkBtn() { const on = !!this._bookmarkHere(); this.bmBtn.innerHTML = icon(on ? 'bookmarkFill' : 'bookmark'); this.bmBtn.classList.toggle('active', on); }
+  async toggleBookmark() {
+    const ex = this._bookmarkHere();
+    if (ex) { await deleteAnnot(ex); this.annots = this.annots.filter((a) => a !== ex); toast('Bookmark removed'); }
+    else { const a = { type: 'bookmark', bookId: this.book.id, ...this._hereContext(), percent: this.loc.percent }; await saveAnnot(a); this.annots.push(a); toast('Bookmarked'); }
+    this._updateBookmarkBtn(); this._refreshPanel();
+  }
+
+  // ---------------- side panel ----------------
+  togglePanel(tab, query) {
+    const open = this.panel.classList.contains('open');
+    if (open && (!tab || tab === this.panelTab) && query == null) { this.panel.classList.remove('open'); this.panelTab = null; return; }
+    this.panelTab = tab || 'contents';
+    this._renderPanel(query);
+    this.panel.classList.add('open');
+  }
+  _refreshPanel() { if (this.panel.classList.contains('open') && this.panelTab !== 'search') this._renderPanel(); }
+
+  _renderPanel(query) {
+    const tabs = [['contents', 'Contents'], ['notes', 'Notes'], ['bookmarks', 'Bookmarks'], ['search', 'Search']];
+    const head = el('div.panel-head', el('div.tabs', tabs.map(([id, label]) => el('button.tab' + (this.panelTab === id ? '.on' : ''), { onclick: () => { this.panelTab = id; this._renderPanel(); } }, label,
+      id === 'notes' ? el('span.count', this.annots.filter((a) => a.type !== 'bookmark').length || '') : null))),
+    iconBtn('x', 'Close panel', () => this.togglePanel()));
+    const body = el('div.panel-body');
+    this.panel.replaceChildren(head, body);
+    ({ contents: () => this._panelContents(body), notes: () => this._panelNotes(body), bookmarks: () => this._panelBookmarks(body), search: () => this._panelSearch(body, query) })[this.panelTab]();
+  }
+
+  _panelContents(body) {
+    const items = this.opened.toc.length ? this.opened.toc : (this.isPdf ? [] : this.opened.chapters.map((c, i) => ({ label: c.title, chapter: i, depth: 0 })));
+    const b = this.book;
+    body.append(el('div.book-mini', el('img', { src: URL.createObjectURL(b.cover), alt: '' }), el('div', el('strong', b.title), el('div.muted', b.author || ''), el('div.muted.small', `${Math.round((this.loc?.percent || 0) * 100)}% read · ${fmtDuration(b.timeRead)} spent`))));
+    if (this.isPdf) {
+      const inp = el('input.input', { type: 'number', min: 1, max: this.engine.pages, placeholder: `Go to page (1–${this.engine.pages})` });
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.goto({ page: clamp(+inp.value - 1, 0, this.engine.pages - 1) }); });
+      body.append(el('div.row.gap', inp));
+    }
+    if (!items.length) { body.append(el('p.muted.center', 'This book has no table of contents.')); return; }
+    const list = el('div.toc');
+    items.forEach((t, i) => list.append(el('button.toc-item', { dataset: { i }, style: { paddingLeft: 14 + t.depth * 16 + 'px' }, onclick: () => { this.goto(this.isPdf ? { page: t.page ?? 0 } : { chapter: t.chapter, anchor: t.anchor }); if (innerWidth < 800) this.togglePanel(); } },
+      el('span', t.label), this.isPdf && t.page != null ? el('span.muted', t.page + 1) : null)));
+    body.append(list);
+    this._tocItems = items; this._markCurrentToc(true);
+  }
+  _markCurrentToc(scroll) {
+    if (!this._tocItems || !this.loc) return;
+    let cur = -1;
+    this._tocItems.forEach((t, i) => { if (this.isPdf ? t.page != null && t.page <= this.loc.page : t.chapter <= this.loc.chapter) cur = i; });
+    $$('.toc-item', this.panel).forEach((b) => b.classList.toggle('current', +b.dataset.i === cur));
+    if (scroll) $('.toc-item.current', this.panel)?.scrollIntoView({ block: 'center' });
+  }
+
+  _posKey(a) { return this.isPdf ? (a.loc?.page ?? a.page) * 1e4 + (a.rects?.[0]?.y || 0) * 1e3 : (a.loc?.chapter ?? 0) * 1e9 + (a.start ?? a.loc?.offset ?? 0); }
+
+  _panelNotes(body) {
+    this._noteFilter ||= 'all';
+    const filters = [['all', 'All'], ['highlight', 'Highlights'], ['note', 'Notes'], ['voice', 'Voice'], ['snippet', 'Snippets']];
+    body.append(el('div.row.gap.wrap',
+      el('button.btn.small', { onclick: () => this.addNoteHere(), html: icon('note', 16) + ' Note here' }),
+      el('button.btn.small', { onclick: () => this.addVoiceHere(), html: icon('mic', 16) + ' Record' }),
+      el('button.btn.small.ghost', { onclick: () => exportNotesMarkdown(this.book, this.annots), html: icon('download', 16) + ' Export' })));
+    body.append(el('div.chips', filters.map(([id, l]) => el('button.chip' + (this._noteFilter === id ? '.on' : ''), { onclick: () => { this._noteFilter = id; this._renderPanel(); } }, l))));
+    const f = this._noteFilter;
+    const list = this.annots.filter((a) => a.type !== 'bookmark').filter((a) =>
+      f === 'all' || (f === 'highlight' && a.type === 'highlight') || (f === 'note' && (a.type === 'note' || a.note)) || (f === 'voice' && a.audioId) || (f === 'snippet' && a.snippet))
+      .sort((a, b) => this._posKey(a) - this._posKey(b));
+    if (!list.length) { body.append(el('div.empty-note', el('div', { html: icon('highlight', 34) }), el('p', 'Select any text to highlight it, add a note, record your voice or save a snippet.'))); return; }
+    for (const a of list) body.append(this._annotCard(a));
+  }
+
+  _annotCard(a) {
+    const card = el('div.annot' + (a.color ? '.c-' + a.color : ''),
+      el('div.annot-meta', el('span', a.where || ''), el('span', timeAgo(a.updated || a.created))),
+      a.text ? el('blockquote.annot-quote', a.text) : a.context ? el('div.annot-context.muted', `at: “${a.context}…”`) : null,
+      a.note ? el('div.annot-note', a.note) : null,
+      a.audioId ? voicePlayer(a.audioId, a.duration) : null,
+      el('div.annot-actions',
+        a.snippet ? el('span.tag', 'snippet') : null,
+        el('span.grow'),
+        iconBtn('next', 'Go to', () => this._gotoAnnot(a)),
+        iconBtn('note', 'Edit note', () => this._editNote(a)),
+        iconBtn('mic', 'Record voice', () => this._recordFor(a)),
+        a.text ? iconBtn('image', 'Snippet card', () => snippetCard(a, this.book)) : null,
+        iconBtn('trash', 'Delete', () => this._removeAnnot(a))));
+    card.addEventListener('click', (e) => { if (!e.target.closest('button, audio, .voice')) this._gotoAnnot(a); });
+    return card;
+  }
+  async _gotoAnnot(a) {
+    await this.goto(a.loc || (this.isPdf ? { page: a.page } : { chapter: a.chapter, offset: a.start }));
+    if (!this.isPdf && a.type === 'highlight') this.engine.flash(a.start, a.end);
+    if (innerWidth < 800) this.togglePanel();
+  }
+
+  _panelBookmarks(body) {
+    body.append(el('button.btn.small', { onclick: () => this.toggleBookmark(), html: icon('bookmark', 16) + (this._bookmarkHere() ? ' Remove bookmark here' : ' Bookmark this page') }));
+    const bms = this.annots.filter((a) => a.type === 'bookmark').sort((a, b) => this._posKey(a) - this._posKey(b));
+    if (!bms.length) { body.append(el('p.muted.center', 'No bookmarks yet. Press B or tap the bookmark icon to save a page.')); return; }
+    for (const b of bms) body.append(el('div.bm', { onclick: () => this.goto(b.loc) },
+      el('div.bm-ico', { html: icon('bookmarkFill', 18) }),
+      el('div.grow', el('div', b.where || ''), b.context ? el('div.muted.small', b.context + '…') : null),
+      el('span.muted.small', Math.round((b.percent || 0) * 100) + '%'),
+      iconBtn('trash', 'Delete', async (e) => { e.stopPropagation(); await deleteAnnot(b); this.annots = this.annots.filter((x) => x !== b); this._updateBookmarkBtn(); this._renderPanel(); })));
+  }
+
+  _panelSearch(body, query) {
+    const input = el('input.input', { placeholder: 'Search this book…', value: query || '' });
+    const results = el('div.results'); const status = el('div.muted.small');
+    body.append(input, status, results);
+    let token = 0;
+    const run = async () => {
+      const q = input.value.trim(); results.replaceChildren(); const my = ++token;
+      if (q.length < 2) { status.textContent = ''; return; }
+      status.textContent = 'Searching…';
+      const n = await this.engine.search(q, (r) => {
+        if (my !== token) return;
+        const ex = r.excerpt; const i = ex.toLowerCase().indexOf(q.toLowerCase());
+        const label = this.isPdf ? `Page ${r.page + 1}` : this.opened.chapters[r.chapter]?.title;
+        results.append(el('button.result', { onclick: async () => {
+          if (this.isPdf) await this.goto({ page: r.page });
+          else { await this.engine.goto({ chapter: r.chapter, offset: r.offset }); this.engine.flash(r.offset, r.offset + r.length); }
+          if (innerWidth < 800) this.togglePanel();
+        } }, el('div.muted.small', label), el('div', { html: i >= 0 ? escapeHtml(ex.slice(0, i)) + '<mark>' + escapeHtml(ex.slice(i, i + q.length)) + '</mark>' + escapeHtml(ex.slice(i + q.length)) : escapeHtml(ex) })));
+      });
+      if (my === token) status.textContent = n ? `${n}${n >= 300 ? '+' : ''} result${n > 1 ? 's' : ''}` : 'No results';
+    };
+    input.addEventListener('input', debounce(run, 350));
+    input.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); input.blur(); this.togglePanel(); } });
+    setTimeout(() => input.focus(), 50);
+    if (query) run();
+  }
+
+  // ---------------- popovers: display + ambience ----------------
+  _floating(anchor, content, cls = '') {
+    if (this._floatEl) { const same = this._floatEl.dataset.for === cls; this._floatEl.remove(); this._floatEl = null; if (same) return; }
+    const p = el('div.popover.float-pop' + (cls ? '.' + cls : ''), { dataset: { for: cls } }, content);
+    document.body.append(p);
+    const r = anchor.getBoundingClientRect();
+    p.style.top = r.bottom + 8 + 'px';
+    p.style.left = clamp(r.right - p.offsetWidth, 8, innerWidth - p.offsetWidth - 8) + 'px';
+    requestAnimationFrame(() => p.classList.add('in'));
+    const off = (e) => { if (!p.contains(e.target) && !anchor.contains(e.target)) { p.remove(); this._floatEl = null; document.removeEventListener('pointerdown', off, true); } };
+    setTimeout(() => document.addEventListener('pointerdown', off, true));
+    this._floatEl = p;
+    return p;
+  }
+
+  settingsPop(anchor) {
+    const S = state.settings;
+    const seg = (key, opts, onPick) => el('div.seg', opts.map(([v, l]) => el('button' + (S[key] === v ? '.on' : ''), { onclick: (e) => { setSetting(key, v); onPick?.(v); [...e.target.parentNode.children].forEach((b) => b.classList.toggle('on', b === e.target)); } }, l)));
+    const range = (key, min, max, step, fmt) => { const out = el('span.val', fmt(S[key])); const i = el('input', { type: 'range', min, max, step, value: S[key] }); i.oninput = () => { setSetting(key, +i.value); out.textContent = fmt(+i.value); }; return el('div.range-row', i, out); };
+    const themeRow = el('div.themes',
+      el('button.theme-sw.auto' + (S.theme === 'auto' ? '.on' : ''), { title: 'Auto (follow system)', onclick: () => pick('auto') }, 'Auto'),
+      THEMES.map((t) => el('button.theme-sw' + (S.theme === t.id ? '.on' : ''), { title: t.label, style: { background: t.page, color: t.ink, borderColor: t.accent }, onclick: () => pick(t.id) }, 'Aa')));
+    const pick = (id) => { setSetting('theme', id); [...themeRow.children].forEach((b, i) => b.classList.toggle('on', (i === 0 ? 'auto' : THEMES[i - 1].id) === id)); };
+    const darkSeg = el('div.seg', [['auto', 'Auto'], ['invert', 'Dark'], ['dim', 'Dim'], ['sepia', 'Warm'], ['off', 'Off']].map(([v, l]) => el('button' + ((this.book.prefs.dark || 'auto') === v ? '.on' : ''), { onclick: (e) => { this.book.prefs.dark = v; this._save(); this._applyLook(); [...e.target.parentNode.children].forEach((b) => b.classList.toggle('on', b === e.target)); } }, l)));
+    const content = [
+      el('div.pop-sec', el('label', 'Theme'), themeRow),
+      el('div.pop-sec', el('label', this.isPdf ? 'Dark pages (this book)' : 'Images in dark themes (this book)'), darkSeg,
+        el('div.hint', this.isPdf ? 'Turns white PDF pages dark with light text. Auto follows your theme.' : 'Text always follows the theme. “Dark” also flips white-background images and diagrams.')),
+    ];
+    if (!this.isPdf) {
+      content.push(
+        el('div.pop-sec', el('label', 'Font'), el('div.fonts', FONTS.map((f) => el('button' + (S.font === f.id ? '.on' : ''), { style: { fontFamily: f.css }, onclick: (e) => { setSetting('font', f.id); [...e.target.parentNode.children].forEach((b) => b.classList.toggle('on', b === e.target)); } }, f.label)))),
+        el('div.pop-sec', el('label', 'Text size'), range('size', 12, 40, 1, (v) => v + 'px')),
+        el('div.pop-sec', el('label', 'Line spacing'), range('line', 1.2, 2.2, 0.05, (v) => (+v).toFixed(2))),
+        el('div.pop-sec', el('label', 'Margins'), seg('margin', [['narrow', 'Narrow'], ['normal', 'Normal'], ['wide', 'Wide']])),
+        el('div.pop-sec.two-col', el('div', el('label', 'Alignment'), seg('justify', [[false, 'Left'], [true, 'Justify']])), el('div', el('label', 'Hyphenation'), seg('hyphens', [[false, 'Off'], [true, 'On']]))));
+    } else {
+      content.push(el('div.pop-sec', el('label', 'Zoom'), el('div.row.gap',
+        el('div.seg', [['page', 'Fit page'], ['width', 'Fit width']].map(([v, l]) => el('button' + ((this.book.prefs.fit || 'page') === v ? '.on' : ''), { onclick: (e) => { this.book.prefs.fit = v; this.book.prefs.zoom = 1; this._save(); this.engine.setLayout({ fit: v, zoom: 1 }); this.engine.relayout(); [...e.target.parentNode.children].forEach((b) => b.classList.toggle('on', b === e.target)); } }, l))),
+        iconBtn('zoomOut', 'Zoom out (−)', () => this.zoom(-1)), iconBtn('zoomIn', 'Zoom in (+)', () => this.zoom(1)))));
+    }
+    content.push(
+      el('div.pop-sec', el('label', 'Layout'), seg('mode', [['paged', 'Pages'], ['scroll', 'Scroll']])),
+      el('div.pop-sec', el('label', 'Pages on screen'), seg('spread', [['auto', 'Auto'], ['single', 'One'], ['double', 'Two']])),
+      el('div.pop-sec', el('label', 'Page turn'), seg('flip', [['book', 'Book'], ['slide', 'Slide'], ['none', 'Instant']])),
+      el('div.pop-sec', el('label.check', el('input', { type: 'checkbox', checked: S.pageSound, onchange: (e) => setSetting('pageSound', e.target.checked) }), ' Soft paper sound when turning')),
+      el('div.pop-sec', el('label', 'Warmth (night light)'), range('warmth', 0, 100, 1, (v) => v + '%')),
+      el('div.pop-sec', el('label', 'Dim screen'), range('dim', 0, 100, 1, (v) => v + '%')));
+    this._floating(anchor, content, 'settings-pop');
+  }
+
+  ambientPop(anchor) {
+    const S = state.settings;
+    const grid = (key, items) => el('div.amb-grid', items.map((s) => el('button.amb' + (S[key] === s.id ? '.on' : ''), { onclick: (e) => { setSetting(key, s.id); [...e.currentTarget.parentNode.children].forEach((b) => b.classList.toggle('on', b === e.currentTarget)); } }, s.label)));
+    const vol = el('input', { type: 'range', min: 0, max: 1, step: 0.01, value: S.volume, oninput: (e) => setSetting('volume', +e.target.value) });
+    this._floating(anchor, [
+      el('div.pop-sec', el('label', 'Soundscape'), grid('sound', SOUNDS), el('div.range-row', el('span', { html: icon('speaker', 16) }), vol)),
+      el('div.pop-sec', el('label', 'Scene'), grid('scene', SCENES), el('div.hint', 'Gentle motion in the space around your page.')),
+    ], 'amb-pop');
+  }
+
+  // ---------------- read aloud ----------------
+  startTTS(fromOffset) {
+    if (!('speechSynthesis' in window)) { toast('Read-aloud is not supported in this browser'); return; }
+    speechSynthesis.cancel();
+    this.tts = { paused: false, gen: (this.tts?.gen || 0) + 1 };
+    this._renderTtsBar();
+    this._speakFrom(fromOffset ?? (this.isPdf ? null : this.engine.currentOffset()), this.tts.gen);
+  }
+  stopTTS() {
+    if (this.tts) this.tts.gen = -1;
+    this.tts = null; speechSynthesis.cancel(); this.ttsBar.hidden = true;
+    try { CSS.highlights?.delete('tts'); } catch {}
+  }
+  _voice() { const v = speechSynthesis.getVoices(); return v.find((x) => x.name === state.settings.ttsVoice) || v.find((x) => x.lang?.startsWith((this.book.lang || navigator.language || 'en').slice(0, 2)) && x.default) || null; }
+  async _speakFrom(offset, gen) {
+    let text, map = null, base = offset || 0;
+    if (this.isPdf) text = await this.engine.pageText(this.engine.page);
+    else ({ text, map } = this.engine.textFrom(base, 2500, true));
+    const raw = (i) => (map ? (map[Math.min(i, map.length - 1)] ?? base) : base + i);
+    if (!this.tts || this.tts.gen !== gen) return;
+    const sents = [...text.matchAll(/[^.!?…\n]*[.!?…]+["'”’)\]]*\s*|[^.!?…\n]+\n*|\n+/g)].filter((m) => m[0].trim());
+    const full = this.isPdf || text.length < 2500;
+    if (!full && sents.length > 1) sents.pop();
+    const lastS = sents[sents.length - 1];
+    const nextBase = lastS ? raw(lastS.index + lastS[0].length - 1) + 1 : raw(text.length - 1) + 1;
+    for (const m of sents) {
+      if (!this.tts || this.tts.gen !== gen) return;
+      await new Promise((res) => {
+        const u = new SpeechSynthesisUtterance(m[0].trim());
+        u.rate = state.settings.ttsRate; const v = this._voice(); if (v) u.voice = v;
+        if (this.book.lang) u.lang = this.book.lang;
+        if (!this.isPdf) this._ttsMark(raw(m.index), raw(m.index + m[0].length - 1) + 1);
+        u.onend = res;
+        u.onerror = (ev) => { if (!['interrupted', 'canceled'].includes(ev.error) && this.tts?.gen === gen) { this.stopTTS(); toast('Read-aloud stopped — no voice is available (' + (ev.error || 'error') + ')', { ms: 4000 }); } res(); };
+        speechSynthesis.speak(u);
+      });
+    }
+    if (!this.tts || this.tts.gen !== gen) return;
+    if (this.isPdf) {
+      if (!this.engine.canStep(1)) return this.stopTTS();
+      await this.engine.step(1); return this._speakFrom(null, gen);
+    }
+    if (full) {
+      if (this.engine.chapter >= this.opened.chapters.length - 1) return this.stopTTS();
+      await this.engine.goto({ chapter: this.engine.chapter + 1 }); return this._speakFrom(0, gen);
+    }
+    this._speakFrom(nextBase, gen);
+  }
+  _ttsMark(start, end) {
+    try {
+      const r = this.engine.rangeFor(start, end);
+      if (r && window.Highlight && CSS.highlights) CSS.highlights.set('tts', new Highlight(r));
+      if (state.settings.mode === 'scroll') { const rect = r?.getBoundingClientRect(); const cr = this.engine.clip.getBoundingClientRect(); if (rect && (rect.bottom > cr.bottom - 40 || rect.top < cr.top)) this.engine.clip.scrollBy({ top: rect.top - cr.top - 80, behavior: 'smooth' }); }
+      else { const p = this.engine.offsetToPage(Math.min(end - 1, start + 20)); if (p > this.engine.page) this.engine.step(1); }
+    } catch {}
+  }
+  _renderTtsBar() {
+    const voices = speechSynthesis.getVoices();
+    const sel = el('select.input.small', { onchange: (e) => setSetting('ttsVoice', e.target.value) }, el('option', { value: '' }, 'Default voice'),
+      voices.map((v) => el('option', { value: v.name, selected: v.name === state.settings.ttsVoice }, `${v.name} (${v.lang})`)));
+    if (!voices.length) speechSynthesis.onvoiceschanged = () => this.tts && this._renderTtsBar();
+    const pauseBtn = el('button.icon-btn', { title: 'Pause', html: icon('pause'), onclick: () => {
+      if (this.tts.paused) { speechSynthesis.resume(); this.tts.paused = false; pauseBtn.innerHTML = icon('pause'); } else { speechSynthesis.pause(); this.tts.paused = true; pauseBtn.innerHTML = icon('play'); }
+    } });
+    const rate = el('select.input.small', { onchange: (e) => { setSetting('ttsRate', +e.target.value); this.startTTS(); } }, [0.75, 0.9, 1, 1.15, 1.3, 1.5, 1.75, 2].map((r) => el('option', { value: r, selected: r === state.settings.ttsRate }, r + '×')));
+    this.ttsBar.replaceChildren(el('span.tts-dot'), el('span', 'Reading aloud'), pauseBtn, rate, sel, el('button.icon-btn', { title: 'Stop', html: icon('stop'), onclick: () => this.stopTTS() }));
+    this.ttsBar.hidden = false;
+  }
+
+  // ---------------- images ----------------
+  _lightbox(img) {
+    let src;
+    if (img.tagName.toLowerCase() === 'img') src = img.src;
+    else { const s = new XMLSerializer().serializeToString(img); src = URL.createObjectURL(new Blob([s], { type: 'image/svg+xml' })); }
+    let z = 1, x = 0, y = 0;
+    const im = el('img', { src, draggable: false });
+    const apply = () => (im.style.transform = `translate(${x}px,${y}px) scale(${z})`);
+    const box = el('div.lightbox', { onclick: (e) => { if (e.target === box) box.remove(); } }, im, el('div.lb-hint', 'Scroll to zoom · drag to move · Esc to close'));
+    box.addEventListener('wheel', (e) => { e.preventDefault(); z = clamp(z * (e.deltaY < 0 ? 1.15 : 1 / 1.15), 0.5, 8); apply(); }, { passive: false });
+    let drag = null;
+    im.addEventListener('pointerdown', (e) => { drag = { sx: e.clientX - x, sy: e.clientY - y }; im.setPointerCapture(e.pointerId); });
+    im.addEventListener('pointermove', (e) => { if (drag) { x = e.clientX - drag.sx; y = e.clientY - drag.sy; apply(); } });
+    im.addEventListener('pointerup', () => (drag = null));
+    im.addEventListener('dblclick', () => { z = z > 1 ? 1 : 2.5; x = y = 0; apply(); });
+    const esc = (e) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); box.remove(); removeEventListener('keydown', esc, true); } };
+    addEventListener('keydown', esc, true);
+    document.body.append(box);
+  }
+
+  // ---------------- time tracking & close ----------------
+  async _tickTime() {
+    const active = !document.hidden && (Date.now() - this.lastActive < 3 * 60 * 1000 || this.tts);
+    if (active) { await addReadingTime(this.book, 15); this._save(); }
+  }
+
+  async close() {
+    this.stopTTS(); clearInterval(this._timer);
+    this.disposers.forEach((d) => d()); this.disposers = [];
+    this.scene.stop(); sound.play('off');
+    this._hidePop(); this._floatEl?.remove();
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    await saveBook(this.book);
+    this.engine?.destroy(); this.opened?.destroy();
+    this.root.remove();
+    this.onClose?.();
+  }
+}
