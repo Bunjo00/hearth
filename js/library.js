@@ -7,6 +7,10 @@ import { generateCover, normalizeCover } from './covers.js';
 import { exportNotesMarkdown, backupLibrary, restoreLibrary } from './exporter.js';
 import { voicePlayer } from './voice.js';
 import { starsView, reviewEditor, reviewModal, shareReview } from './rating.js';
+import { cloud } from './cloud.js';
+import { authModal, accountModal } from './account.js';
+import { renderSpaces } from './spaces.js';
+import { touchMeta } from './state.js';
 
 const coverUrls = new Map();
 function coverUrl(b) {
@@ -21,6 +25,25 @@ export class Library {
     this.root = el('div.library');
     document.body.append(this.root);
     this._dnd();
+    // refresh when the cloud brings in changes (keep the scroll position)
+    let t;
+    cloud.addEventListener('synced', () => { clearTimeout(t); t = setTimeout(() => { if (!this.root.hidden && !document.querySelector('.modal-wrap') && this.tab !== 'spaces') { const y = scrollY; this.render().then(() => scrollTo(0, y)); } }, 400); });
+    cloud.addEventListener('status', () => this._paintCloud());
+    cloud.addEventListener('auth', () => { if (!this.root.hidden) this.render(); });
+  }
+  _cloudBtn() {
+    if (!cloud.ready) return null;
+    if (!cloud.linked) { this.cloudIco = null; return el('button.btn.small.ghost.cloud-btn', { title: 'Sync across devices and share spaces', onclick: () => authModal({ mode: 'in', onDone: () => this.render() }), html: icon('cloud', 17) + '<span>Sign in</span>' }); }
+    this.cloudIco = el('button.icon-btn.cloud-ico', { onclick: () => accountModal({ onChange: () => this.render() }) });
+    this._paintCloud();
+    return this.cloudIco;
+  }
+  _paintCloud() {
+    if (!this.cloudIco) return;
+    const st = cloud.status;
+    this.cloudIco.innerHTML = icon(st === 'syncing' ? 'cloudSync' : st === 'error' ? 'cloudOff' : 'cloudCheck');
+    this.cloudIco.classList.toggle('spin', st === 'syncing');
+    this.cloudIco.title = st === 'syncing' ? 'Syncing…' : st === 'error' ? 'Sync paused — tap for details' : `Synced · ${cloud.user?.email}`;
   }
   get sort() { return state.settings.sort || 'recent'; }
 
@@ -40,6 +63,7 @@ export class Library {
       el('div.lib-actions',
         el('button.btn.primary', { onclick: () => this.upload(), html: icon('upload', 18) + '<span>Add books</span>' }),
         iconBtn(dark ? 'sun' : 'moon', dark ? 'Light theme' : 'Dark theme', () => { setSetting('theme', dark ? 'paper' : 'dusk'); this.render(); }),
+        this._cloudBtn(),
         iconBtn('settings', 'Settings & backup', () => this.settingsModal()),
         el('button.avatar', { title: `Reader: ${p.name} (switch)`, style: { background: p.color }, onclick: () => this.profileModal() }, p.name.slice(0, 1).toUpperCase())));
     const hero = el('section.hello',
@@ -51,13 +75,14 @@ export class Library {
     const tabs = el('div.lib-tabs',
       el('button.tab' + (this.tab === 'books' ? '.on' : ''), { onclick: () => { this.tab = 'books'; this.render(); } }, 'Shelf'),
       el('button.tab' + (this.tab === 'notes' ? '.on' : ''), { onclick: () => { this.tab = 'notes'; this.render(); } }, 'Notebook'),
-      el('button.tab' + (this.tab === 'reviews' ? '.on' : ''), { onclick: () => { this.tab = 'reviews'; this.render(); } }, 'Reviews'));
+      el('button.tab' + (this.tab === 'reviews' ? '.on' : ''), { onclick: () => { this.tab = 'reviews'; this.render(); } }, 'Reviews'),
+      el('button.tab' + (this.tab === 'spaces' ? '.on' : ''), { onclick: () => { this.tab = 'spaces'; this.render(); } }, 'Spaces'));
     this.body = el('div.lib-body');
     this.root.replaceChildren(header, el('div.lib-main', hero, tabs, this.body));
     this._renderBody();
   }
 
-  _renderBody() { this.tab === 'books' ? this._renderShelf() : this.tab === 'reviews' ? this._renderReviews() : this._renderNotebook(); }
+  _renderBody() { this.tab === 'books' ? this._renderShelf() : this.tab === 'reviews' ? this._renderReviews() : this.tab === 'spaces' ? renderSpaces(this) : this._renderNotebook(); }
 
   _renderShelf() {
     const q = this.query.toLowerCase();
@@ -98,11 +123,12 @@ export class Library {
     const fav = b.favorite ? el('span.badge.fav', { title: 'Favourite', html: '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M12 20s-7.5-4.6-9.2-9.4C1.7 7.3 4 4 7.3 4c2 0 3.6 1.1 4.7 2.8C13.1 5.1 14.7 4 16.7 4 20 4 22.3 7.3 21.2 10.6 19.5 15.4 12 20 12 20z"/></svg>' }) : null;
     const badge = b.finished ? el('span.badge.done', { html: icon('check', 14) }) : !b.progress ? el('span.badge.new', 'new') : null;
     const card = el('div.book-card', { tabindex: 0, title: b.title },
-      el('div.cover-wrap', el('img', { src: coverUrl(b), alt: '', loading: 'lazy' }), badge, fav, b.progress > 0 && !b.finished ? el('div.cover-prog', el('div', { style: { width: b.progress * 100 + '%' } })) : null,
+      el('div.cover-wrap', b.cover ? el('img', { src: coverUrl(b), alt: '', loading: 'lazy' }) : el('div.cover-ph', { html: icon('book', 30) }), badge, fav,
+        b.shared ? el('span.badge.shared', { title: 'Shared with you in a space', html: icon('layers', 13) }) : null, b.progress > 0 && !b.finished ? el('div.cover-prog', el('div', { style: { width: b.progress * 100 + '%' } })) : null,
         el('button.card-more', { title: 'Details', html: icon('more', 18), onclick: (e) => { e.stopPropagation(); this.details(b.id); } })),
       el('div.card-title', b.title), el('div.card-author', b.author || '\u00a0'),
       b.rating ? starsView(b.rating) : null,
-      el('div.card-meta', `${b.format.toUpperCase()} · ${b.finished ? 'Finished' : b.progress ? Math.round(b.progress * 100) + '%' : fmtBytes(b.size)}`));
+      el('div.card-meta', `${(b.format || '').toUpperCase()} · ${b.finished ? 'Finished' : b.progress ? Math.round(b.progress * 100) + '%' : b.needsFile ? 'in the cloud' : fmtBytes(b.size || 0)}`));
     card.addEventListener('click', () => this.app.read(b.id));
     card.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.app.read(b.id); });
     card.addEventListener('contextmenu', (e) => { e.preventDefault(); this.details(b.id); });
@@ -127,7 +153,7 @@ export class Library {
           el('div.annot-meta', el('span', a.where || ''), el('span', timeAgo(a.updated || a.created))),
           a.text ? el('blockquote.annot-quote', a.text) : a.context ? el('div.annot-context.muted', `at: “${a.context}…”`) : null,
           a.note ? el('div.annot-note', a.note) : null,
-          a.audioId ? voicePlayer(a.audioId, a.duration) : null)))));
+          a.audioId ? voicePlayer(a.audioId, a.duration, a) : null)))));
     }
     this.body.replaceChildren(el('div.notebook', nodes));
   }
@@ -204,14 +230,14 @@ export class Library {
     const b = await getBook(id); const notes = await annotations(id);
     const img = el('img.d-cover', { src: coverUrl(b), alt: '' });
     const title = el('input.input', { value: b.title }); const author = el('input.input', { value: b.author || '', placeholder: 'Author' });
-    const setCover = async (blob) => { b.cover = blob; img.src = URL.createObjectURL(blob); await saveBook(b); };
+    const setCover = async (blob) => { b.cover = blob; b.coverChanged = true; touchMeta(b); img.src = URL.createObjectURL(blob); await saveBook(b); };
     const counts = { h: notes.filter((a) => a.type === 'highlight').length, n: notes.filter((a) => a.note || a.type === 'note').length, v: notes.filter((a) => a.audioId).length, bm: notes.filter((a) => a.type === 'bookmark').length };
     const m = modal({
       title: 'Book details', wide: true,
       body: el('div.details',
         el('div.d-left', img,
-          el('button.btn.small', { onclick: async () => { const [f] = await pickFile('image/*'); if (f) setCover(await normalizeCover(f)); }, html: icon('image', 16) + ' Change cover' }),
-          el('button.btn.small.ghost', { onclick: async () => setCover(await generateCover(title.value, author.value)), html: icon('sparkle', 16) + ' Generate cover' })),
+          b.shared ? null : el('button.btn.small', { onclick: async () => { const [f] = await pickFile('image/*'); if (f) setCover(await normalizeCover(f)); }, html: icon('image', 16) + ' Change cover' }),
+          b.shared ? null : el('button.btn.small.ghost', { onclick: async () => setCover(await generateCover(title.value, author.value)), html: icon('sparkle', 16) + ' Generate cover' })),
         el('div.d-right',
           el('label.lbl', 'Title'), title, el('label.lbl', 'Author'), author,
           el('label.lbl', 'Your rating & review'), reviewEditor(b),
@@ -230,8 +256,9 @@ export class Library {
             el('button.btn.small', { onclick: async () => download(await getBookFile(b.id), b.fileName || safeName(b.title) + '.' + b.format), html: icon('download', 16) + ' Original file' }),
             el('button.btn.small', { onclick: async () => { b.finished = !b.finished; if (b.finished) b.progress = Math.max(b.progress, 1); await saveBook(b); m.close(); this.render(); }, html: icon('check', 16) + (b.finished ? ' Mark unfinished' : ' Mark finished') }),
             el('button.btn.small', { onclick: async () => { if (await confirmDialog('Start over?', 'Your place, progress and furthest point will be reset. Notes stay.', 'Reset')) { Object.assign(b, { progress: 0, furthest: 0, furthestPos: null, pos: null, finished: false }); await saveBook(b); m.close(); this.render(); } }, html: icon('back', 16) + ' Start over' }),
-            el('button.btn.small.danger', { onclick: async () => { if (await confirmDialog('Delete this book?', `“${b.title}” and its ${notes.length} notes, highlights and recordings will be removed from this device. This can't be undone.`, 'Delete', true)) { await deleteBook(b.id); m.close(); toast('Book deleted'); this.render(); } }, html: icon('trash', 16) + ' Delete' })))),
-      onClose: async () => { if (title.value.trim() !== b.title || author.value.trim() !== (b.author || '')) { b.title = title.value.trim() || b.title; b.author = author.value.trim(); await saveBook(b); } this.render(); },
+            b.shared ? null : el('button.btn.small.danger', { onclick: async () => { if (await confirmDialog('Delete this book?', `“${b.title}” and its ${notes.length} notes, highlights and recordings will be removed${cloud.linked ? ' from all your devices and any spaces it’s shared in' : ' from this device'}. This can't be undone.`, 'Delete', true)) { await deleteBook(b.id); m.close(); toast('Book deleted'); this.render(); } }, html: icon('trash', 16) + ' Delete' })),
+          b.shared ? el('p.muted.small', 'This book is shared with you in a space, so its title and cover belong to the person who added it. Your progress, notes and review are your own.') : null)),
+      onClose: async () => { if (!b.shared && (title.value.trim() !== b.title || author.value.trim() !== (b.author || ''))) { b.title = title.value.trim() || b.title; b.author = author.value.trim(); touchMeta(b); await saveBook(b); } this.render(); },
     });
   }
 
@@ -265,7 +292,7 @@ export class Library {
         el('section', el('h3', 'Reading'), el('div.row.gap.wrap', num('goal', 5, 600, 'Daily goal (minutes)'), num('wpm', 80, 800, 'Reading speed (words/min)'))),
         el('section', el('h3', 'Reader: ' + state.profile.name),
           el('div.row.gap.wrap',
-            el('button.btn.small', { onclick: async () => { const n = await promptDialog('Rename reader', { value: state.profile.name }); if (n?.trim()) { state.profile.name = n.trim(); await db.put('profiles', state.profile); toast('Renamed'); } } }, 'Rename'),
+            el('button.btn.small', { onclick: async () => { const n = await promptDialog('Rename reader', { value: state.profile.name }); if (n?.trim()) { state.profile.name = n.trim(); await db.put('profiles', state.profile); cloud.saveProfile(); toast('Renamed'); } } }, 'Rename'),
             el('button.btn.small', { onclick: () => this.profileModal() }, 'Switch or add reader'),
             all.length > 1 ? el('button.btn.small.danger', { onclick: async () => {
               const mine = await listBooks();

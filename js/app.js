@@ -5,6 +5,8 @@ import { Library } from './library.js';
 import { Reader } from './reader.js';
 import { toast } from './util.js';
 import { WELCOME_MD } from './welcome.js';
+import { cloud } from './cloud.js';
+import { newPasswordModal } from './account.js';
 
 const app = {
   reader: null,
@@ -33,6 +35,8 @@ const app = {
 
 async function boot() {
   await initProfile();
+  try { await cloud.init(); } catch (e) { console.warn('cloud unavailable', e); }
+  cloud.addEventListener('auth', (e) => { if (e.detail.event === 'PASSWORD_RECOVERY') newPasswordModal(); });
   app.library = new Library(app);
   window.hearth = app;
   // first visit: put a short guide on the shelf

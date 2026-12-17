@@ -279,6 +279,7 @@ export class FlowView {
         const m = document.createElement('mark');
         m.className = `hl hl-${h.color || 'yellow'}${h.note || h.audioId ? ' has-note' : ''}`;
         m.dataset.id = h.id;
+        if (h.ocolor) m.style.setProperty('--oc', h.ocolor);
         mid.replaceWith(m); m.append(mid);
       }
       this._index();

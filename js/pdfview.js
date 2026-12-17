@@ -169,7 +169,7 @@ export class PdfView {
     const p = +div.dataset.page;
     for (const h of (this.getHighlights?.() || []).filter((x) => x.page === p)) {
       for (const r of h.rects) {
-        layer.append(el(`div.pdf-hl.hl-${h.color || 'yellow'}${h.note || h.audioId ? '.has-note' : ''}`, { dataset: { id: h.id }, style: { left: r.x * 100 + '%', top: r.y * 100 + '%', width: r.w * 100 + '%', height: r.h * 100 + '%' } }));
+        layer.append(el(`div.pdf-hl.hl-${h.color || 'yellow'}${h.note || h.audioId ? '.has-note' : ''}`, { dataset: { id: h.id }, style: { '--oc': h.ocolor || '', left: r.x * 100 + '%', top: r.y * 100 + '%', width: r.w * 100 + '%', height: r.h * 100 + '%' } }));
       }
     }
   }

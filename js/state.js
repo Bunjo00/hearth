@@ -31,6 +31,10 @@ export const DEFAULTS = {
 
 export const state = { profile: null, settings: { ...DEFAULTS } };
 
+// Change notifications, so the cloud sync can follow local edits without the rest of the app knowing about it.
+export const changes = new EventTarget();
+const emit = (type, detail) => changes.dispatchEvent(new CustomEvent(type, { detail }));
+
 // ---------- profiles ----------
 const AVATAR_COLORS = ['#8b6a45', '#5b7d58', '#a86a6a', '#5a7a9a', '#8a6aa0', '#b08a3e'];
 export async function profiles() { return (await db.all('profiles')).sort((a, b) => a.created - b.created); }
@@ -78,7 +82,12 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if
 // ---------- books ----------
 export async function listBooks() { return db.byIndex('books', 'profile', state.profile.id); }
 export const getBook = (id) => db.get('books', id);
-export const saveBook = (b) => db.put('books', b);
+export function saveBook(b, { fromCloud = false } = {}) {
+  if (!fromCloud) { b.stateUpdatedAt = Date.now(); emit('book', b); }
+  return db.put('books', b);
+}
+/** Call after the user edits title, author or cover, so other devices pick it up. */
+export function touchMeta(b) { b.metaUpdatedAt = Date.now(); }
 export async function getBookFile(id) { return (await db.get('files', id))?.blob; }
 
 export async function addFiles(files, onEach) {
@@ -88,14 +97,15 @@ export async function addFiles(files, onEach) {
       const { meta, cover } = await importFile(f);
       const id = uid();
       await db.put('files', { id, blob: f });
-      const book = { id, profileId: state.profile.id, ...meta, cover, added: Date.now(), lastRead: 0, progress: 0, furthest: 0, pos: null, timeRead: 0, finished: false, prefs: {} };
+      const book = { id, profileId: state.profile.id, ...meta, cover, added: Date.now(), lastRead: 0, progress: 0, furthest: 0, pos: null, timeRead: 0, finished: false, prefs: {}, metaUpdatedAt: Date.now() };
       await saveBook(book); added.push(book); onEach?.(book);
     } catch (e) { console.error(e); toast(`Couldn't add “${f.name}”: ${e.message || e}`, { ms: 5000 }); }
   }
   return added;
 }
 
-export async function deleteBook(id) {
+export async function deleteBook(id, { fromCloud = false } = {}) {
+  if (!fromCloud) { const b = await getBook(id); if (b) emit('book-deleted', b); }
   for (const a of await db.byIndex('annots', 'book', id)) { if (a.audioId) await db.del('audio', a.audioId); await db.del('annots', a.id); }
   await db.del('files', id); await db.del('books', id);
 }
@@ -103,10 +113,25 @@ export async function deleteBook(id) {
 // ---------- annotations ----------
 export async function annotations(bookId) { return (await db.byIndex('annots', 'book', bookId)).sort((a, b) => a.created - b.created); }
 export async function allAnnotations() { return db.byIndex('annots', 'profile', state.profile.id); }
-export async function saveAnnot(a) { a.updated = Date.now(); a.created ||= Date.now(); a.id ||= uid(); a.profileId ||= state.profile.id; await db.put('annots', a); return a; }
-export async function deleteAnnot(a) { if (a.audioId) await db.del('audio', a.audioId); await db.del('annots', a.id); }
+export async function saveAnnot(a, { fromCloud = false } = {}) {
+  if (!fromCloud) a.updated = Date.now();
+  a.created ||= Date.now(); a.id ||= uid(); a.profileId ||= state.profile.id;
+  await db.put('annots', a);
+  if (!fromCloud) emit('annot', a);
+  return a;
+}
+export async function deleteAnnot(a, { fromCloud = false } = {}) {
+  if (a.audioId) await db.del('audio', a.audioId);
+  await db.del('annots', a.id);
+  if (!fromCloud && a.id !== '__none') emit('annot-deleted', a);
+}
 export async function saveAudio(blob) { const id = uid(); await db.put('audio', { id, blob }); return id; }
-export async function getAudio(id) { return (await db.get('audio', id))?.blob; }
+export async function getAudio(id, annot) {
+  const local = (await db.get('audio', id))?.blob;
+  if (local || !annot) return local;
+  const { cloud } = await import('./cloud.js'); // voice note recorded on another device, or by a co-reader
+  return cloud.fetchAudio(annot);
+}
 
 // ---------- reading stats ----------
 export async function addReadingTime(book, secs) {

@@ -45,7 +45,7 @@ export function recordVoice(context) {
   });
 }
 
-export function voicePlayer(audioId, duration) {
+export function voicePlayer(audioId, duration, annot) {
   const wrap = el('div.voice');
   const btn = el('button.icon-btn.small', { title: 'Play voice note', html: icon('play', 16) });
   const bar = el('div.voice-bar', el('div.voice-fill'));
@@ -54,7 +54,7 @@ export function voicePlayer(audioId, duration) {
   btn.onclick = async (e) => {
     e.stopPropagation();
     if (!audio) {
-      const blob = await getAudio(audioId); if (!blob) return toast('Recording missing');
+      const blob = await getAudio(audioId, annot); if (!blob) return toast('Recording not available offline');
       audio = new Audio(URL.createObjectURL(blob));
       audio.ontimeupdate = () => { const d = isFinite(audio.duration) ? audio.duration : duration || 1; bar.firstChild.style.width = (audio.currentTime / d) * 100 + '%'; label.textContent = fmt(audio.currentTime); };
       audio.onended = () => { btn.innerHTML = icon('play', 16); bar.firstChild.style.width = '0'; label.textContent = duration ? fmt(duration) : 'voice'; };
