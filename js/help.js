@@ -41,8 +41,8 @@ const SECTIONS = [
   { id: 'ambience', title: 'Sounds & scenes', icon: 'leaf', body: [
     ['p', 'Tap the <b>leaf icon</b> while reading.'],
     ['ul', [
-      '<b>Soundscape:</b> rain, thunderstorm, fireplace, ocean, café, and moods like cheerful, eerie, romance or magic.',
-      '<b>Scene:</b> gentle rain, snow, fireflies, fog, sparkles or petals over the page.',
+      '<b>Soundscape:</b> rain, storm, fireplace, ocean, river, desert, jungle, underwater; places like a café, train, tavern, palace ballroom or noir city; worlds like deep space, cyberpunk, wasteland or the Wild West; and moods like cheerful, eerie, mystery, romance, magic or whimsical.',
+      '<b>Scene:</b> gentle rain, snow, fireflies, fog, sparkles, petals, stars, bubbles, blowing sand, digital rain or falling ash over the page.',
       '<b>Auto:</b> Hearth reads the page and picks matching sounds and scenes by itself.',
     ]],
   ] },

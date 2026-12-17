@@ -801,7 +801,7 @@ export class Reader {
     const autoSeg = el('div.seg', [[false, 'Manual'], [true, '✨ Auto — match the story']].map(([v, l]) => el('button' + (!!S.autoAmbience === v ? '.on' : ''), { onclick: (e) => { setSetting('autoAmbience', v); [...e.target.parentNode.children].forEach((b) => b.classList.toggle('on', b === e.target)); if (v) e.target.closest('.popover').querySelectorAll('.amb.on').forEach((b) => b.classList.remove('on')); } }, l)));
     this._floating(anchor, [
       el('div.pop-sec', el('label', 'Mode'), autoSeg, el('div.hint', 'Auto reads the words on each page — rain, fire, the sea, snow, forest, night — and fades in matching sounds and scenes.')),
-      el('div.pop-sec', el('label', 'Soundscape'), ['Nature', 'Moods', 'Places'].map((gname) => [el('div.amb-group', gname), grid('sound', SOUNDS.filter((x) => x.group === gname))]), el('div.range-row', el('span', { html: icon('speaker', 16) }), vol)),
+      el('div.pop-sec', el('label', 'Soundscape'), ['Nature', 'Moods', 'Places', 'Worlds'].map((gname) => [el('div.amb-group', gname), grid('sound', SOUNDS.filter((x) => x.group === gname))]), el('div.range-row', el('span', { html: icon('speaker', 16) }), vol)),
       el('div.pop-sec', el('label', 'Scene'), grid('scene', SCENES),
         el('div.seg', [[false, 'Over the page'], [true, 'Behind the page']].map(([v, l]) => el('button' + (!!S.sceneBehind === v ? '.on' : ''), { onclick: (e) => { setSetting('sceneBehind', v); this._applyLook(); [...e.target.parentNode.children].forEach((b) => b.classList.toggle('on', b === e.target)); } }, l)))),
     ], 'amb-pop');
