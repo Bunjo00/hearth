@@ -49,6 +49,12 @@ Select any words in this paragraph and a small menu appears. You can:
 
 Everything you mark shows up in the **Notes** panel (the list icon at the top) and in the **Notebook** on the library page, where you can search all of it. Export a book's notes as a Markdown file any time.
 
+## Stars and reviews
+
+Give any book **1 to 5 stars** (half stars too), mark it as a **favourite**, and write a few words about it. Open a book's details from the ··· on its cover, or use *Rate & review* in the contents panel while reading. When you reach the end of a book, Hearth asks how it was.
+
+All your reviews live on the **Reviews** page in the library, with your average rating. You can share any review as an image.
+
 ## Never lose your place
 
 Hearth remembers exactly where you stopped, down to the sentence. It also remembers the **furthest** point you have reached; if you jump back to reread something, a *Jump to furthest* button brings you right back.

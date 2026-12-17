@@ -1,9 +1,9 @@
 // Offline support: cache the app itself (your books live in IndexedDB, not here).
-const VERSION = 'hearth-v1';
+const VERSION = 'hearth-v2';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/util.js', 'js/db.js', 'js/state.js', 'js/formats.js', 'js/covers.js', 'js/flow.js', 'js/pdfview.js',
-  'js/turn.js', 'js/ambient.js', 'js/reader.js', 'js/library.js', 'js/voice.js', 'js/snippet.js', 'js/exporter.js', 'js/welcome.js',
+  'js/turn.js', 'js/ambient.js', 'js/reader.js', 'js/library.js', 'js/voice.js', 'js/snippet.js', 'js/exporter.js', 'js/welcome.js', 'js/rating.js',
   'lib/jszip.min.js', 'lib/pdf.min.mjs', 'lib/pdf.worker.min.mjs', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });

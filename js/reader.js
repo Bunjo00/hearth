@@ -9,6 +9,7 @@ import { sound, Scene, SOUNDS, SCENES } from './ambient.js';
 import { recordVoice, voicePlayer } from './voice.js';
 import { snippetCard } from './snippet.js';
 import { exportNotesMarkdown } from './exporter.js';
+import { starsView, reviewModal } from './rating.js';
 
 const COLORS = ['yellow', 'green', 'blue', 'pink', 'purple'];
 const MARGINS = { narrow: 22, normal: 48, wide: 84 };
@@ -149,7 +150,7 @@ export class Reader {
     b.pos = this.isPdf ? { page: loc.page } : { chapter: loc.chapter, offset: loc.offset };
     b.progress = loc.percent; b.chapterTitle = this.isPdf ? `Page ${loc.page + 1}` : loc.chapterTitle;
     if (loc.percent > (b.furthest || 0)) { b.furthest = loc.percent; b.furthestPos = b.pos; }
-    if (loc.percent >= 0.999 && !b.finished) { b.finished = true; b.finishedAt = Date.now(); toast('You finished the book. Lovely.'); }
+    if (loc.percent >= 0.999 && !b.finished) { b.finished = true; b.finishedAt = Date.now(); toast('You finished the book. Lovely.'); if (!b.rating) setTimeout(() => reviewModal(b, { title: 'How was it?', intro: 'You reached the end. Leave a rating and a few words while it is fresh.', onClose: () => this._save() }), 1200); }
     b.lastRead = Date.now();
     this._save();
     this._updateBookmarkBtn();
@@ -448,7 +449,8 @@ export class Reader {
   _panelContents(body) {
     const items = this.opened.toc.length ? this.opened.toc : (this.isPdf ? [] : this.opened.chapters.map((c, i) => ({ label: c.title, chapter: i, depth: 0 })));
     const b = this.book;
-    body.append(el('div.book-mini', el('img', { src: URL.createObjectURL(b.cover), alt: '' }), el('div', el('strong', b.title), el('div.muted', b.author || ''), el('div.muted.small', `${Math.round((this.loc?.percent || 0) * 100)}% read · ${fmtDuration(b.timeRead)} spent`))));
+    body.append(el('div.book-mini', el('img', { src: URL.createObjectURL(b.cover), alt: '' }), el('div', el('strong', b.title), el('div.muted', b.author || ''), el('div.muted.small', `${Math.round((this.loc?.percent || 0) * 100)}% read · ${fmtDuration(b.timeRead)} spent`),
+      el('button.rate-link', { onclick: () => reviewModal(b, { onClose: () => this._renderPanel() }) }, b.rating ? starsView(b.rating, 15) : null, el('span', b.rating || b.review ? 'Edit review' : '★ Rate & review')))));
     if (this.isPdf) {
       const inp = el('input.input', { type: 'number', min: 1, max: this.engine.pages, placeholder: `Go to page (1–${this.engine.pages})` });
       inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.goto({ page: clamp(+inp.value - 1, 0, this.engine.pages - 1) }); });

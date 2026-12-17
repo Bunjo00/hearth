@@ -56,6 +56,12 @@ Everyone who opens the link gets their own private library stored in their own b
 - **Snippets**: turn a quote into a share-ready image card.
 - Export a book's notes as Markdown.
 
+**Ratings & reviews**
+- 1–5 stars with half stars, favourites, and a written review for every book.
+- A **Reviews** page with your average rating, a star breakdown, and finished books still waiting for a rating.
+- Hearth asks "How was it?" when you finish a book. Any review can be shared as an image card.
+- You can filter the shelf by favourites or rated books, and sort it by your rating.
+
 **Ambience**
 - Soundscapes made live in the browser: rain, fireplace, ocean waves, forest, summer night, brown noise.
 - Scenes drifting around the page: rain, snow, fireflies, sunlit dust, falling leaves.
