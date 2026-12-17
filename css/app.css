@@ -543,3 +543,5 @@ mark.hl.hl-other { background: transparent; border-bottom: 2px dotted var(--oc, 
 .pop-who { display: flex; align-items: center; gap: 8px; padding: 4px 6px; }
 .annot.other::before { background: var(--oc); }
 .share-toggle { padding: 8px 10px; border-radius: 12px; background: var(--soft); font-size: 13px !important; }
+.invite-card > .grow { flex: 1 1 220px; }
+@media (max-width: 720px) { .invite-card { padding: 14px; } .invite-card .avatar.big { width: 44px; height: 44px; font-size: 18px; } .space-actions { margin-left: 0; } .space-books { grid-template-columns: 1fr; } }

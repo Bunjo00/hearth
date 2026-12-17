@@ -336,7 +336,7 @@ export class Reader {
   _bind() {
     const S = () => state.settings;
     this.on(window, 'keydown', (e) => {
-      if (e.target.closest?.('input,textarea,select,[contenteditable]') || $('.modal-wrap')) return;
+      if (e.target.closest?.('input:not([type=checkbox]):not([type=radio]),textarea,select,[contenteditable]') || $('.modal-wrap')) return;
       this.lastActive = Date.now();
       const k = e.key;
       if ((e.ctrlKey || e.metaKey) && (k === 'f' || k === 'F')) { e.preventDefault(); this.togglePanel('search'); return; }

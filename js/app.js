@@ -1,5 +1,5 @@
 // Boot + routing between the library and the reader.
-import { state, initProfile, listBooks, addFiles } from './state.js';
+import { state, initProfile, listBooks, addFiles, saveBook } from './state.js';
 import { db } from './db.js';
 import { Library } from './library.js';
 import { Reader } from './reader.js';
@@ -43,7 +43,8 @@ async function boot() {
   const key = 'welcomed:' + state.profile.id;
   if (!(await db.kvGet(key)) && !(await listBooks()).length) {
     await db.kvSet(key, true);
-    await addFiles([new File([WELCOME_MD], 'Welcome to Hearth.md', { type: 'text/markdown' })]);
+    const [w] = await addFiles([new File([WELCOME_MD], 'Welcome to Hearth.md', { type: 'text/markdown' })]);
+    if (w) { w.welcome = true; await saveBook(w); } // the guide stays on each device; it is never synced
   }
   addEventListener('hashchange', () => app.route());
   await app.route();

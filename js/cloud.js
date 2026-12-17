@@ -173,7 +173,7 @@ class Cloud extends EventTarget {
       }
       // 3. push your own books (new ones get their file and cover uploaded)
       for (const b of local.values()) {
-        if (b.shared || (b.ownerId && b.ownerId !== me)) continue;
+        if (b.shared || b.welcome || (b.ownerId && b.ownerId !== me)) continue;
         if (!b.cloudUploaded) await this._uploadBook(b, me);
         else if ((b.metaUpdatedAt || 0) > (b.metaPushedAt || 0)) await this._pushMeta(b, me, true);
       }

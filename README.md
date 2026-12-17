@@ -77,6 +77,14 @@ Everyone who opens the link gets their own private library stored in their own b
 - Settings → **Back up everything** saves books, covers, notes and recordings in one `.zip`. Drop that zip onto Hearth on any device to restore it.
 - A single book can be shared *with your notes* as a `.hearth.zip`.
 
+## Accounts & shared spaces (optional)
+
+Hearth works fully without an account. Signing in (the **Sign in** button in the library) adds:
+- **Sync**: your books, covers, reading places, highlights, notes, voice notes, ratings and reviews follow you to every device. Books over 50 MB stay on the device they were added on, but their notes and progress still sync.
+- **Spaces**: private groups (for example “Us”). Invite someone by email. Once they sign in with that email and accept, you both see the books you add to the space, each other's progress, stars and reviews, and the notes and highlights of anyone who switches on *Share my notes on this book*.
+
+Accounts and spaces run on a Supabase project (`hearth`). Every table is protected by row-level security: people only ever see their own data, plus what's in spaces they have accepted. The publishable key in `js/config.js` is safe to be public.
+
 ## Keyboard
 
 | Key | Action |
