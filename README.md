@@ -30,7 +30,8 @@ Everyone who opens the link gets their own private library stored in their own b
 ## What it does
 
 **Library**
-- Add EPUB, PDF, TXT, Markdown and HTML files. You can drag and drop them anywhere.
+- Add EPUB, PDF, Kindle (MOBI/AZW3 without DRM), TXT, Markdown and HTML files.
+- Import Kindle highlights and notes by adding a Kindle's `My Clippings.txt`. You can drag and drop them anywhere.
 - Covers are taken from each book automatically. If a book has none, Hearth makes a quiet one. You can also upload your own cover.
 - "Continue reading" card, filters (reading / not started / finished), sorting and search.
 - **Notebook**: every highlight, note and voice memo across all books in one place, and you can search it.

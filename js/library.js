@@ -49,7 +49,7 @@ export class Library {
   get sort() { return state.settings.sort || 'recent'; }
 
   async render() {
-    this.books = await listBooks();
+    this.allBooks = await listBooks(); this.books = this.allBooks.filter((b) => !b.kindleOnly);
     const stats = await readingStats();
     const p = state.profile;
     const hour = new Date().getHours();
@@ -88,12 +88,12 @@ export class Library {
 
   _renderShelf() {
     const q = this.query.toLowerCase();
-    let list = this.books.filter((b) => !q || (b.title + ' ' + b.author + ' ' + (b.review || '')).toLowerCase().includes(q));
+    let list = this.books.filter((b) => !b.kindleOnly).filter((b) => !q || (b.title + ' ' + b.author + ' ' + (b.review || '')).toLowerCase().includes(q));
     const f = this.filter;
     list = list.filter((b) => f === 'all' || (f === 'reading' && b.progress > 0 && !b.finished) || (f === 'unread' && !b.progress && !b.finished) || (f === 'finished' && b.finished) || (f === 'favorites' && b.favorite) || (f === 'rated' && b.rating > 0));
     const sorts = { recent: (a, b) => Math.max(b.lastRead, b.added) - Math.max(a.lastRead, a.added), title: (a, b) => a.title.localeCompare(b.title), author: (a, b) => (a.author || '~').localeCompare(b.author || '~'), progress: (a, b) => b.progress - a.progress, rating: (a, b) => (b.rating || 0) - (a.rating || 0) || a.title.localeCompare(b.title), added: (a, b) => b.added - a.added };
     list.sort(sorts[this.sort] || sorts.recent);
-    const cur = this.books.filter((b) => b.lastRead && !b.finished).sort((a, b) => b.lastRead - a.lastRead)[0];
+    const cur = this.books.filter((b) => b.lastRead && !b.finished && !b.kindleOnly).sort((a, b) => b.lastRead - a.lastRead)[0];
     const nodes = [];
     if (cur && !q && f === 'all') {
       nodes.push(el('section.continue', { onclick: () => this.app.read(cur.id) },
@@ -139,7 +139,7 @@ export class Library {
 
   async _renderNotebook() {
     const all = (await allAnnotations()).filter((a) => a.type !== 'bookmark');
-    const books = Object.fromEntries(this.books.map((b) => [b.id, b]));
+    const books = Object.fromEntries((this.allBooks || this.books).map((b) => [b.id, b]));
     const q = this.query.toLowerCase();
     const list = all.filter((a) => books[a.bookId] && (!q || ((a.text || '') + ' ' + (a.note || '') + ' ' + books[a.bookId].title).toLowerCase().includes(q))).sort((a, b) => (b.updated || b.created) - (a.updated || a.created));
     if (!list.length) { this.body.replaceChildren(el('div.empty', el('div.empty-art', { html: icon('note', 48) }), el('h2', 'Your notebook is empty'), el('p.muted', 'Highlights, notes, voice memos and snippets from every book will gather here.'))); return; }
@@ -151,7 +151,7 @@ export class Library {
       nodes.push(el('section.nb-group',
         el('div.nb-head', el('img', { src: coverUrl(b), alt: '' }), el('div.grow', el('strong', b.title), el('div.muted.small', `${items.length} note${items.length > 1 ? 's' : ''}`)),
           el('button.btn.small.ghost', { onclick: async () => exportNotesMarkdown(b, await annotations(b.id)), html: icon('download', 16) + ' Export' })),
-        el('div.nb-items', items.map((a) => el('div.annot' + (a.color ? '.c-' + a.color : ''), { onclick: (e) => { if (!e.target.closest('button,.voice')) this.app.read(b.id, a.loc); } },
+        el('div.nb-items', items.map((a) => el('div.annot' + (a.color ? '.c-' + a.color : ''), { onclick: (e) => { if (e.target.closest('button,.voice')) return; if (b.kindleOnly) { toast('These are Kindle highlights. Add this book to Hearth to read it here — they’ll move onto it automatically.', { ms: 4500 }); return; } this.app.read(b.id, a.loc); } },
           el('div.annot-meta', el('span', a.where || ''), el('span', timeAgo(a.updated || a.created))),
           a.text ? el('blockquote.annot-quote', a.text) : a.context ? el('div.annot-context.muted', `at: “${a.context}…”`) : null,
           a.note ? el('div.annot-note', a.note) : null,
@@ -201,6 +201,17 @@ export class Library {
   async upload(files) {
     files ||= await pickFile(ACCEPT, true);
     if (!files?.length) return;
+    // a Kindle "My Clippings.txt" is imported as highlights, not as a book
+    const { looksLikeClippings, importClippings } = await import('./kindle.js');
+    const rest = [];
+    for (const f of files) {
+      if (await looksLikeClippings(f)) {
+        try { const r = await importClippings(f); toast(`Imported ${r.notes} Kindle highlight${r.notes === 1 ? '' : 's'} and notes from ${r.books} book${r.books === 1 ? '' : 's'} — see your Notebook`, { ms: 5000 }); this.tab = 'notes'; }
+        catch (e) { toast('Couldn’t read that clippings file: ' + e.message); }
+      } else rest.push(f);
+    }
+    files = rest;
+    if (!files.length) { this.render(); return; }
     const prog = el('div.import-progress', el('div.spinner'), el('span', `Adding ${files.length} book${files.length > 1 ? 's' : ''}…`));
     document.body.append(prog);
     let n = 0;

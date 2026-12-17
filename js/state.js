@@ -99,6 +99,7 @@ export async function addFiles(files, onEach) {
       await db.put('files', { id, blob: f });
       const book = { id, profileId: state.profile.id, ...meta, cover, added: Date.now(), lastRead: 0, progress: 0, furthest: 0, pos: null, timeRead: 0, finished: false, prefs: {}, metaUpdatedAt: Date.now() };
       await saveBook(book); added.push(book); onEach?.(book);
+      try { const { adoptKindleNotes } = await import('./kindle.js'); const moved = await adoptKindleNotes(book); if (moved) toast(`Moved ${moved} Kindle highlight${moved > 1 ? 's' : ''} onto “${book.title}”`); } catch {}
     } catch (e) { console.error(e); toast(`Couldn't add “${f.name}”: ${e.message || e}`, { ms: 5000 }); }
   }
   return added;

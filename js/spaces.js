@@ -110,7 +110,7 @@ function inviteModal(s, lib) {
 }
 
 async function addBooksModal(s, lib) {
-  const mine = (await listBooks()).filter((b) => !b.shared && !s.books.some((x) => x.book_id === b.id)).sort((a, b) => a.title.localeCompare(b.title));
+  const mine = (await listBooks()).filter((b) => !b.shared && !b.kindleOnly && !s.books.some((x) => x.book_id === b.id)).sort((a, b) => a.title.localeCompare(b.title));
   if (!mine.length) { toast('All your books are already in this space — add more to your shelf first.'); return; }
   const picked = new Set();
   const list = el('div.pick-list', mine.map((b) => {

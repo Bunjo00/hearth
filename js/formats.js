@@ -2,6 +2,7 @@
 import * as pdfjsLib from '../lib/pdf.min.mjs';
 import { generateCover, normalizeCover } from './covers.js';
 import { escapeHtml } from './util.js';
+import { parseMobi } from './mobi.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('../lib/pdf.worker.min.mjs', import.meta.url).href;
 export { pdfjsLib };
@@ -12,12 +13,13 @@ export function detectFormat(file) {
   const n = file.name.toLowerCase();
   if (n.endsWith('.epub') || file.type === 'application/epub+zip') return 'epub';
   if (n.endsWith('.pdf') || file.type === 'application/pdf') return 'pdf';
+  if (/\.(mobi|azw3?|prc)$/.test(n)) return 'mobi';
   if (n.endsWith('.md') || n.endsWith('.markdown')) return 'md';
   if (n.endsWith('.html') || n.endsWith('.htm') || n.endsWith('.xhtml')) return 'html';
   if (n.endsWith('.txt') || file.type.startsWith('text/')) return 'txt';
   return null;
 }
-export const ACCEPT = '.epub,.pdf,.txt,.md,.markdown,.html,.htm,.xhtml,application/epub+zip,application/pdf,text/plain';
+export const ACCEPT = '.epub,.pdf,.mobi,.azw,.azw3,.prc,.txt,.md,.markdown,.html,.htm,.xhtml,application/epub+zip,application/pdf,text/plain';
 
 const titleFromName = (name) => name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim();
 
@@ -208,6 +210,11 @@ export async function importFile(file) {
     for (const it of ep.spine) {
       try { meta.chapterLens.push(strippedLength(parseXml(await ep.file(it.href).async('string')).body?.innerHTML || '')); } catch { meta.chapterLens.push(0); }
     }
+  } else if (format === 'mobi') {
+    const mb = await parseMobi(file);
+    meta.title = mb.title || meta.title; meta.author = mb.author; meta.lang = mb.lang;
+    meta.chapterLens = mb.chapters.map((c) => strippedLength(c.html));
+    if (mb.cover) cover = await normalizeCover(mb.cover);
   } else if (format === 'pdf') {
     const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
     try {
@@ -285,6 +292,21 @@ export async function openBook(book, blob) {
         return { chapter: idx(p), anchor: href.split('#')[1] || null };
       },
       destroy() { urls.forEach(URL.revokeObjectURL); },
+    };
+  }
+  if (book.format === 'mobi') {
+    const mb = await parseMobi(blob); const cache = new Map();
+    return {
+      kind: 'flow', chapters: mb.chapters.map((c, i) => ({ href: `ch${i}`, title: c.title })),
+      toc: mb.chapters.map((c, i) => ({ label: c.title, depth: 0, chapter: i, anchor: null })),
+      async load(i) { return mb.chapters[i].html; }, isXml: false,
+      async resource(_, src) {
+        const m = /^mobi-img:(\d+)/.exec(src || ''); if (!m) return /^(https?:|data:)/.test(src) ? src : null;
+        if (!cache.has(m[1])) { const b = mb.images.get(+m[1]); cache.set(m[1], b ? URL.createObjectURL(b) : null); }
+        return cache.get(m[1]);
+      },
+      resolve(_, href) { return /^(https?|mailto):/i.test(href) ? { external: href } : { chapter: -1 }; },
+      destroy() { cache.forEach((u) => u && URL.revokeObjectURL(u)); },
     };
   }
   const s = decodeText(await blob.arrayBuffer());
