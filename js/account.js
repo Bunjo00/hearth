@@ -3,6 +3,19 @@ import { el, icon, modal, toast, confirmDialog, timeAgo } from './util.js';
 import { cloud } from './cloud.js';
 import { state } from './state.js';
 
+/** A password box with a show/hide eye, like most sites. */
+export function passwordField(input) {
+  const btn = el('button.pw-eye', { type: 'button', title: 'Show password', 'aria-label': 'Show password', html: icon('eye', 18) });
+  btn.addEventListener('click', () => {
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    btn.innerHTML = icon(show ? 'eyeOff' : 'eye', 18);
+    btn.title = show ? 'Hide password' : 'Show password'; btn.setAttribute('aria-label', btn.title);
+    input.focus();
+  });
+  return el('div.pw-wrap', input, btn);
+}
+
 export function authModal({ mode = 'in', onDone } = {}) {
   let m;
   const name = el('input.input', { placeholder: 'Your name', autocomplete: 'name', value: state.profile?.name || '' });
@@ -33,7 +46,7 @@ export function authModal({ mode = 'in', onDone } = {}) {
   const body = el('div.auth',
     el('div.auth-art', { html: icon('book', 30) }),
     el('p.muted', mode === 'up' ? 'Create an account to keep your library on all your devices and share spaces with the people you choose.' : 'Sign in to sync your library across devices and see your shared spaces.'),
-    mode === 'up' ? name : null, email, pass, msg,
+    mode === 'up' ? name : null, email, passwordField(pass), msg,
     el('div.auth-switch',
       mode === 'in' ? el('button.link', { onclick: async () => { if (!email.value.includes('@')) { msg.textContent = 'Type your email above first, then tap “Forgot password”.'; return; } try { await cloud.resetPassword(email.value.trim()); msg.textContent = 'We emailed you a link to choose a new password.'; } catch (e) { msg.textContent = e.message; } } }, 'Forgot password?') : null,
       el('button.link', { onclick: () => { m.close(); authModal({ mode: mode === 'up' ? 'in' : 'up', onDone }); } }, mode === 'up' ? 'I already have an account' : 'Create an account')),
@@ -45,7 +58,7 @@ export function authModal({ mode = 'in', onDone } = {}) {
 
 export function newPasswordModal() {
   const pass = el('input.input', { type: 'password', placeholder: 'New password (8+ characters)', autocomplete: 'new-password' });
-  modal({ title: 'Choose a new password', body: pass, actions: [{ label: 'Save', primary: true, run: async () => {
+  modal({ title: 'Choose a new password', body: passwordField(pass), actions: [{ label: 'Save', primary: true, run: async () => {
     if (pass.value.length < 8) { toast('At least 8 characters, please'); return false; }
     try { await cloud.updatePassword(pass.value); toast('Password updated'); } catch (e) { toast(e.message); return false; }
   } }] });
