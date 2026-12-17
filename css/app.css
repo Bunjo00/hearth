@@ -554,3 +554,25 @@ mark.hl.hl-other { background: transparent; border-bottom: 2px dotted var(--oc, 
 .flip-strip { backface-visibility: visible; }
 .flip-face { will-change: transform; }
 .flip-canvas { contain: layout paint style; }
+/* in-app guide */
+.help { display: flex; gap: 20px; min-height: 360px; }
+.help-nav { display: flex; flex-direction: column; gap: 2px; min-width: 190px; }
+.help-tab { display: flex; align-items: center; gap: 10px; background: none; border: 0; padding: 9px 12px; border-radius: 10px; text-align: left; color: var(--muted); font-size: 14px; }
+.help-tab:hover { background: var(--soft); color: var(--ink); }
+.help-tab.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.help-body { flex: 1; min-width: 0; font-size: 15px; line-height: 1.6; }
+.help-body h3 { font: 500 22px var(--serif); margin: 4px 0 10px; }
+.help-body li { margin: 6px 0; }
+.help-body ol, .help-body ul { padding-left: 1.3em; }
+.help-table { border-collapse: collapse; width: 100%; font-size: 14px; }
+.help-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.help-table td:first-child { color: var(--muted); width: 42%; }
+@media (max-width: 720px) {
+  .help { flex-direction: column; gap: 12px; }
+  .help-nav { flex-direction: row; overflow-x: auto; min-width: 0; scrollbar-width: none; }
+  .help-tab { white-space: nowrap; padding: 7px 10px; }
+  .lib-actions .icon-btn[title="How to use Hearth"] { width: 34px; }
+}
+.modal { max-width: calc(100vw - 32px); min-width: 0; }
+.modal-body { min-width: 0; }
+.help > * { min-width: 0; }

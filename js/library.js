@@ -10,6 +10,7 @@ import { starsView, reviewEditor, reviewModal, shareReview } from './rating.js';
 import { cloud } from './cloud.js';
 import { authModal, accountModal } from './account.js';
 import { renderSpaces } from './spaces.js';
+import { openHelp } from './help.js';
 import { touchMeta } from './state.js';
 
 const coverUrls = new Map();
@@ -64,6 +65,7 @@ export class Library {
         el('button.btn.primary', { onclick: () => this.upload(), html: icon('upload', 18) + '<span>Add books</span>' }),
         iconBtn(dark ? 'sun' : 'moon', dark ? 'Light theme' : 'Dark theme', () => { setSetting('theme', dark ? 'paper' : 'dusk'); this.render(); }),
         this._cloudBtn(),
+        iconBtn('help', 'How to use Hearth', () => openHelp()),
         iconBtn('settings', 'Settings & backup', () => this.settingsModal()),
         el('button.avatar', { title: `Reader: ${p.name} (switch)`, style: { background: p.color }, onclick: () => this.profileModal() }, p.name.slice(0, 1).toUpperCase())));
     const hero = el('section.hello',

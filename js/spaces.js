@@ -5,6 +5,7 @@ import { cloud } from './cloud.js';
 import { listBooks, getBook } from './state.js';
 import { authModal } from './account.js';
 import { starsView } from './rating.js';
+import { openHelp } from './help.js';
 
 const APP_LINK = () => location.origin + location.pathname;
 const avatar = (p, size = '') => el('span.avatar' + size, { title: p?.display_name || '', style: { background: p?.color || '#888' } }, (p?.display_name || '?').slice(0, 1).toUpperCase());
@@ -17,7 +18,8 @@ export async function renderSpaces(lib) {
       el('div.empty-art', { html: icon('layers', 48) }),
       el('h2', 'Read together'),
       el('p.muted', 'Make a space for you and someone special (or a few friends). Put books in it, and you’ll each see where the other is up to, their stars and reviews, and any notes they choose to share. Everyone keeps their own account and private shelf.'),
-      el('div.row.gap.center', el('button.btn.primary', { onclick: () => authModal({ mode: 'up', onDone: () => lib.render() }) }, 'Create an account'), el('button.btn', { onclick: () => authModal({ mode: 'in', onDone: () => lib.render() }) }, 'Sign in'))));
+      el('div.row.gap.center', el('button.btn.primary', { onclick: () => authModal({ mode: 'up', onDone: () => lib.render() }) }, 'Create an account'), el('button.btn', { onclick: () => authModal({ mode: 'in', onDone: () => lib.render() }) }, 'Sign in')),
+      el('p', el('button.link', { onclick: () => openHelp('friend') }, 'See how it works, step by step'))));
     return;
   }
   body.replaceChildren(el('div.center.pad', el('div.spinner'), el('p.muted', 'Loading your spaces…')));
@@ -37,7 +39,7 @@ export async function renderSpaces(lib) {
       el('button.btn.primary', { onclick: async (e) => { e.target.disabled = true; try { await cloud.accept(inv.id); toast(`You joined “${inv.space?.name}”`); } catch (err) { toast(err.message); } lib.render(); } }, 'Accept')));
   }
 
-  nodes.push(el('div.spaces-bar', el('p.muted', 'Spaces are private groups. Only members see what’s inside.'),
+  nodes.push(el('div.spaces-bar', el('p.muted', 'Spaces are private groups. Only members see what’s inside. ', el('button.link', { onclick: () => openHelp('friend') }, 'How it works')),
     el('button.btn.primary', { html: icon('plus', 16) + ' New space', onclick: async () => {
       const n = await promptDialog('New space', { label: 'Give it a name, like “Us”, “Book club” or “Sam & me”.', placeholder: 'Name' });
       if (!n?.trim()) return;
