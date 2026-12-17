@@ -545,3 +545,11 @@ mark.hl.hl-other { background: transparent; border-bottom: 2px dotted var(--oc, 
 .share-toggle { padding: 8px 10px; border-radius: 12px; background: var(--soft); font-size: 13px !important; }
 .invite-card > .grow { flex: 1 1 220px; }
 @media (max-width: 720px) { .invite-card { padding: 14px; } .invite-card .avatar.big { width: 44px; height: 44px; font-size: 18px; } .space-actions { margin-left: 0; } .space-books { grid-template-columns: 1fr; } }
+/* smooth turn: picture slices + opacity-only shading */
+.flip-pic { position: absolute; inset: 0; background-repeat: no-repeat; }
+.flip-shade { background: none; will-change: opacity; opacity: 0; }
+.flip-shade.to-r { background: linear-gradient(to right, rgba(0,0,0,.55), rgba(0,0,0,.9)); }
+.flip-shade.to-l { background: linear-gradient(to left, rgba(0,0,0,.55), rgba(0,0,0,.9)); }
+.flip-cast { transform-origin: 0 50%; will-change: transform, opacity; background: linear-gradient(to right, rgba(0,0,0,.4), rgba(0,0,0,0)); opacity: 0; }
+.flip-strip { backface-visibility: visible; }
+.flip-face { will-change: transform; }

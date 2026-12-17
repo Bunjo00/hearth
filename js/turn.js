@@ -20,8 +20,43 @@ function syncScroll(view, clone) {
   }
 }
 
+// The text page is turned into ONE picture (an SVG image of the page), so the turning leaf
+// is just slices of that picture moved by the graphics card — smooth even on phones.
+let cssText = null;
+async function appCss() {
+  if (cssText == null) { try { cssText = await (await fetch(new URL('../css/app.css', import.meta.url))).text(); } catch { cssText = ''; } }
+  return cssText;
+}
+const dataUrlCache = new Map();
+async function toDataUrl(src) {
+  if (dataUrlCache.has(src)) return dataUrlCache.get(src);
+  try {
+    const blob = await (await fetch(src)).blob();
+    const url = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(blob); });
+    dataUrlCache.set(src, url); return url;
+  } catch { return ''; }
+}
+async function pictureOf(view, w, h) {
+  const clone = cloneView(view);
+  for (const img of clone.querySelectorAll('img')) { const s = img.getAttribute('src') || ''; if (s.startsWith('blob:')) img.setAttribute('src', await toDataUrl(s)); }
+  for (const im of clone.querySelectorAll('image')) { const s = im.getAttribute('href') || ''; if (s.startsWith('blob:')) im.setAttribute('href', await toDataUrl(s)); }
+  const reader = view.closest('.reader');
+  const vars = (document.documentElement.getAttribute('style') || '') + ';' + (reader?.getAttribute('style') || '');
+  const attrs = reader ? [...reader.attributes].filter((a) => a.name.startsWith('data-')).map((a) => `${a.name}="${a.value.replace(/"/g, '&quot;')}"`).join(' ') : '';
+  const cls = (reader?.className || 'reader') + (document.documentElement.classList.contains('dark') ? ' is-dark' : '');
+  const body = new XMLSerializer().serializeToString(clone);
+  const css = (await appCss()).replace(/<\/style/gi, '');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><foreignObject x="0" y="0" width="100%" height="100%">` +
+    `<div xmlns="http://www.w3.org/1999/xhtml" class="${cls}" ${attrs} style="${vars.replace(/"/g, "'")};position:relative;inset:auto;width:${w}px;height:${h}px;overflow:hidden;background:transparent;">` +
+    `<style>${css.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</style>${body}</div></foreignObject></svg>`;
+  const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+  const img = new Image(); img.src = url;
+  await Promise.race([img.decode(), new Promise((_, rej) => setTimeout(() => rej(new Error('slow')), 900))]);
+  return url;
+}
+
 /** Captures what one state of the page looks like, so slices of it can be drawn later. */
-function captureSide(host, view, isPdf) {
+async function captureSide(host, view, isPdf) {
   const hr = host.getBoundingClientRect();
   if (isPdf) {
     const pages = [...view.querySelectorAll('.pdf-page')].map((p) => {
@@ -30,9 +65,12 @@ function captureSide(host, view, isPdf) {
     });
     return { isPdf, pages, bg: pages[0]?.bg || '#fff' };
   }
-  const clone = cloneView(view);
-  return { isPdf, clone, view, bg: getComputedStyle(view).backgroundColor, hostW: hr.width, hostH: hr.height };
+  const side = { isPdf, view, bg: getComputedStyle(view).backgroundColor, hostW: hr.width, hostH: hr.height };
+  try { side.pic = await pictureOf(view, hr.width, hr.height); }
+  catch { side.clone = cloneView(view); } // fall back to a live copy if the picture can't be made
+  return side;
 }
+function releaseSide(side) { if (side?.pic) setTimeout(() => URL.revokeObjectURL(side.pic), 2000); }
 
 /** A rectangular slice [sx, sx+sw] x [sy, sy+sh] (host coordinates) of a captured side. */
 function sliceOf(side, sx, sy, sw, sh) {
@@ -40,14 +78,17 @@ function sliceOf(side, sx, sy, sw, sh) {
     const d = Math.min(devicePixelRatio || 1, 2);
     const c = el('canvas.flip-slice'); c.width = Math.max(1, Math.ceil(sw * d)); c.height = Math.max(1, Math.ceil(sh * d));
     const g = c.getContext('2d'); g.fillStyle = side.bg; g.fillRect(0, 0, c.width, c.height);
+    const f = side.pages[0]?.filter; if (f && f !== 'none') g.filter = f; // bake "dark pages" in, so nothing is filtered per frame
     for (const p of side.pages) {
       const x0 = Math.max(sx, p.x), x1 = Math.min(sx + sw, p.x + p.w), y0 = Math.max(sy, p.y), y1 = Math.min(sy + sh, p.y + p.h);
       if (x1 <= x0 || y1 <= y0 || !p.canvas.width) continue;
       const kx = p.canvas.width / p.w, ky = p.canvas.height / p.h;
       g.drawImage(p.canvas, (x0 - p.x) * kx, (y0 - p.y) * ky, (x1 - x0) * kx, (y1 - y0) * ky, (x0 - sx) * d, (y0 - sy) * d, (x1 - x0) * d, (y1 - y0) * d);
     }
-    if (side.pages[0]?.filter && side.pages[0].filter !== 'none') c.style.filter = side.pages[0].filter;
     return c;
+  }
+  if (side.pic) {
+    return el('div.flip-pic', { style: { backgroundImage: `url("${side.pic}")`, backgroundSize: `${side.hostW}px ${side.hostH}px`, backgroundPosition: `${-sx}px ${-sy}px` } });
   }
   const wrap = el('div.flip-canvas', { style: { left: -sx + 'px', top: -sy + 'px', width: side.hostW + 'px', height: side.hostH + 'px' } });
   const c = side.clone.cloneNode(true); wrap.append(c);
@@ -75,16 +116,16 @@ export async function prepareFlip({ host, getView, dir, doStep, spread, isPdf })
     region = { x: Math.max(0, l - hr.left), y: Math.max(0, t - hr.top), w: Math.min(hr.width, r_ - l), h: Math.min(hr.height, b - t) };
   } else region = { x: 0, y: 0, w: hr.width, h: hr.height };
 
-  const before = captureSide(host, view0, isPdf);
+  const before = await captureSide(host, view0, isPdf);
   // freeze the old picture on screen while the engine moves
   const layer = el('div.flip-layer');
-  const cover = el('div.flip-piece', { style: { left: region.x + 'px', top: region.y + 'px', width: region.w + 'px', height: region.h + 'px' } }, sliceOf(before, region.x, region.y, region.w, region.h));
-  layer.append(cover); host.append(layer);
+  layer.append(el('div.flip-piece', { style: { left: region.x + 'px', top: region.y + 'px', width: region.w + 'px', height: region.h + 'px' } }, sliceOf(before, region.x, region.y, region.w, region.h)));
+  host.append(layer);
   let moved;
-  try { moved = await doStep(dir); } catch (e) { layer.remove(); throw e; }
-  if (moved === false) { layer.remove(); return null; }
+  try { moved = await doStep(dir); } catch (e) { layer.remove(); releaseSide(before); throw e; }
+  if (moved === false) { layer.remove(); releaseSide(before); return null; }
   await new Promise((r) => requestAnimationFrame(r));
-  const after = captureSide(host, getView(), isPdf);
+  const after = await captureSide(host, getView(), isPdf);
 
   // geometry
   // side 'right' = leaf hinged on its left edge, turning leftwards (forward)
@@ -102,26 +143,21 @@ export async function prepareFlip({ host, getView, dir, doStep, spread, isPdf })
   }
   const motion = side === 'right' ? (fwd || spread ? -1 : 1) : 1; // sign of dθ/dp
   const [lo, hi] = side === 'right' ? [-180, 0] : [0, 180];
+  const sgn = side === 'right' ? 1 : -1;
 
-  layer.replaceChildren();
-  layer.style.perspective = 'none'; // flat projection: the page never swells or 'zooms' toward you, and strip edges line up exactly
-  layer.style.perspectiveOrigin = `${hinge}px ${region.y + region.h / 2}px`;
+  const frag = document.createDocumentFragment();
   if (staticPiece) {
     const [sx, sw] = staticPiece;
-    layer.append(el('div.flip-piece', { style: { left: sx + 'px', top: region.y + 'px', width: sw + 'px', height: region.h + 'px' } }, sliceOf(before, sx, region.y, sw, region.h)));
+    frag.append(el('div.flip-piece', { style: { left: sx + 'px', top: region.y + 'px', width: sw + 'px', height: region.h + 'px' } }, sliceOf(before, sx, region.y, sw, region.h)));
   }
-  const cast = el('div.flip-cast', { style: { top: region.y + 'px', height: region.h + 'px' } });
-  layer.append(cast);
+  // the soft shadow the lifted page casts: a fixed gradient, only moved/scaled/faded per frame
+  const cast = el('div.flip-cast', { style: { top: region.y + 'px', height: region.h + 'px', left: '0px', width: '140px' } });
+  frag.append(cast);
 
-  // strips
-  const heavy = !isPdf && (before.clone.getElementsByTagName('*').length > 2500);
-  const N = heavy ? 5 : 7;
-  const OV = 1.5; // each strip overlaps the next a little so no gaps or hairlines show between them
+  const N = 8, OV = 1.5;
   const sw = leafW / N;
   const strips = [];
   for (let i = 0; i < N; i++) {
-    // every strip sits directly in one shared 3D space (no nesting), positioned and
-    // rotated absolutely each frame — keeps edges continuous with no steps or jumps
     const s = el('div.flip-strip');
     Object.assign(s.style, {
       width: sw + OV + 'px', height: region.h + 'px', top: region.y + 'px',
@@ -134,13 +170,15 @@ export async function prepareFlip({ host, getView, dir, doStep, spread, isPdf })
     // one page on screen: the back of the leaf is paper, with the printed side faintly showing through
     const bFace = el('div.flip-face.back', back ? sliceOf(back, bx - OV, region.y, sw + OV, region.h)
       : [el('div.flip-paper', { style: { background: front.bg } }), el('div.flip-ghost', sliceOf(front, fx, region.y, sw + OV, region.h))]);
-    const fShade = el('div.flip-shade'), bShade = el('div.flip-shade');
+    // shading = a fixed gradient whose opacity changes (cheap for the graphics card, no repaint)
+    const fShade = el('div.flip-shade' + (side === 'right' ? '.to-r' : '.to-l')), bShade = el('div.flip-shade' + (side === 'right' ? '.to-l' : '.to-r'));
     fFace.append(fShade); bFace.append(bShade);
     s.append(fFace, bFace);
-    layer.append(s);
+    frag.append(s);
     strips.push({ s, fShade, bShade });
   }
-  // gloss along the curl on the front of the outer strips
+  layer.replaceChildren(frag);
+  layer.style.perspective = 'none';
   const rad = Math.PI / 180;
   let p = 0;
 
@@ -148,45 +186,35 @@ export async function prepareFlip({ host, getView, dir, doStep, spread, isPdf })
     p = clamp(pr, 0, 1);
     const theta = thetaOf(p);
     const B = 62 * Math.pow(Math.sin(Math.PI * p), 0.85); // how much the paper bends
-    let X = 0, Z = 0, x = hinge;
-    const sgn = side === 'right' ? 1 : -1;
-    const shades = [];
+    let X = 0, Z = 0;
     for (let i = 0; i < N; i++) {
       const f = Math.pow(i / (N - 1), 1.35);
       const a = clamp(theta + motion * B * (f - 0.3), lo, hi);
-      strips[i].s.style.transform = `translate3d(${X.toFixed(2)}px,0,${Z.toFixed(2)}px) rotateY(${a.toFixed(2)}deg)`;
-      X += sgn * sw * Math.cos(a * rad); Z += -sgn * sw * Math.sin(a * rad);
+      const st = strips[i];
+      st.s.style.transform = `translate3d(${X.toFixed(2)}px,0,${Z.toFixed(2)}px) rotateY(${a.toFixed(2)}deg)`;
       const t = Math.abs(a) / 180; // 0 flat, 0.5 upright, 1 landed
-      shades.push([0.5 * Math.pow(Math.sin(t * Math.PI / 2), 1.3), (back ? 0.42 : 0.18) * Math.cos(t * Math.PI / 2)]);
+      st.fShade.style.opacity = (0.55 * Math.pow(Math.sin(t * Math.PI / 2), 1.3)).toFixed(3);
+      st.bShade.style.opacity = ((back ? 0.45 : 0.2) * Math.cos(t * Math.PI / 2)).toFixed(3);
+      X += sgn * sw * Math.cos(a * rad); Z += -sgn * sw * Math.sin(a * rad);
     }
-    x = hinge + X;
     // one page on screen: the turned leaf lifts away and fades instead of piling up beside the book
-    if (!spread) layer.style.setProperty('--leaf-o',  fwd ? (p > 0.5 ? Math.max(0, 1 - (p - 0.5) / 0.42) : 1) : (p < 0.5 ? Math.min(1, p / 0.42) : 1));
-    for (let i = 0; i < N; i++) {
-      const [f0, b0] = shades[i], [f1, b1] = shades[Math.min(N - 1, i + 1)];
-      const towardsEdge = side === 'right' ? 'to right' : 'to left';
-      const backDir = side === 'right' ? 'to left' : 'to right';
-      strips[i].fShade.style.background = `linear-gradient(${towardsEdge}, rgba(0,0,0,${f0.toFixed(3)}), rgba(0,0,0,${f1.toFixed(3)}))`;
-      strips[i].bShade.style.background = `linear-gradient(${backDir}, rgba(0,0,0,${b0.toFixed(3)}), rgba(0,0,0,${b1.toFixed(3)}))`;
-    }
-    // soft shadow the lifted page casts beyond its edge
+    if (!spread) layer.style.setProperty('--leaf-o', fwd ? (p > 0.5 ? Math.max(0, 1 - (p - 0.5) / 0.42) : 1) : (p < 0.5 ? Math.min(1, p / 0.42) : 1));
+    const x = hinge + X;
     const k = Math.sin(Math.PI * p);
-    const w = 20 + 110 * k;
     const outward = x >= hinge ? 1 : -1;
-    const left = outward > 0 ? x : x - w;
-    cast.style.left = clamp(left, region.x, region.x + region.w) + 'px';
-    cast.style.width = Math.max(0, Math.min(w, outward > 0 ? region.x + region.w - x : x - region.x)) + 'px';
-    cast.style.background = `linear-gradient(${outward > 0 ? 'to right' : 'to left'}, rgba(0,0,0,${(0.38 * k).toFixed(3)}), rgba(0,0,0,0))`;
+    cast.style.transform = `translateX(${x.toFixed(1)}px) scaleX(${(outward * (0.25 + 0.75 * k)).toFixed(3)})`;
+    cast.style.opacity = (0.9 * k).toFixed(3);
   }
 
   let raf = 0;
   function animate(target, { duration } = {}) {
     cancelAnimationFrame(raf);
     const from = p, dist = Math.abs(target - from);
-    const D = duration ?? (spread ? 760 : 860) * Math.max(0.35, dist);
+    const D = duration ?? (spread ? 780 : 880) * Math.max(0.35, dist);
     return new Promise((res) => {
-      const t0 = performance.now();
+      let t0 = null;
       const step = (now) => {
+        if (t0 == null) t0 = now; // start the clock on the first painted frame, so there is no jump
         const t = clamp((now - t0) / D, 0, 1);
         set(from + (target - from) * ease(t));
         if (t < 1) raf = requestAnimationFrame(step); else res();
@@ -195,9 +223,11 @@ export async function prepareFlip({ host, getView, dir, doStep, spread, isPdf })
     });
   }
   set(0);
+  // let the browser prepare the layers before moving anything
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   return {
     set, animate, get progress() { return p; },
-    destroy() { cancelAnimationFrame(raf); layer.remove(); },
+    destroy() { cancelAnimationFrame(raf); layer.remove(); releaseSide(before); releaseSide(after); },
   };
 }
 
