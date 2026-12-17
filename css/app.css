@@ -576,3 +576,12 @@ mark.hl.hl-other { background: transparent; border-bottom: 2px dotted var(--oc, 
 .modal { max-width: calc(100vw - 32px); min-width: 0; }
 .modal-body { min-width: 0; }
 .help > * { min-width: 0; }
+.name-edit { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; border-bottom: 2px dashed transparent; }
+.name-edit span { opacity: 0; color: var(--muted); transition: opacity .2s; display: inline-grid; }
+.name-edit:hover { border-bottom-color: var(--line); } .name-edit:hover span { opacity: 1; }
+@media (pointer: coarse) { .name-edit span { opacity: .5; } }
+.color-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.color-sw { width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--raised); box-shadow: 0 0 0 1px var(--line); }
+.color-sw.on { box-shadow: 0 0 0 2px var(--ink); }
+.edit-me .avatar.big { flex: none; }
+.profiles-wrap { display: flex; flex-direction: column; gap: 12px; }

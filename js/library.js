@@ -69,7 +69,7 @@ export class Library {
         iconBtn('settings', 'Settings & backup', () => this.settingsModal()),
         el('button.avatar', { title: `Reader: ${p.name} (switch)`, style: { background: p.color }, onclick: () => this.profileModal() }, p.name.slice(0, 1).toUpperCase())));
     const hero = el('section.hello',
-      el('div', el('h1', `${greet}, ${p.name}.`), el('p.muted', this.books.length ? `${this.books.length} book${this.books.length > 1 ? 's' : ''} on your shelf · ${this.books.filter((b) => b.finished).length} finished` : 'Your shelf is waiting for its first book.')),
+      el('div', el('h1', `${greet}, `, el('button.name-edit', { title: 'Change your name', onclick: () => this.editMe() }, p.name, el('span', { html: icon('edit', 18) })), '.'), el('p.muted', this.books.length ? `${this.books.length} book${this.books.length > 1 ? 's' : ''} on your shelf · ${this.books.filter((b) => b.finished).length} finished` : 'Your shelf is waiting for its first book.')),
       el('div.stats',
         el('div.stat', el('div.ring', { style: { '--p': ring * 100 + '%' } }, el('span', Math.round(stats.today / 60))), el('div', el('strong', 'min today'), el('small.muted', `goal ${goal} min`))),
         el('div.stat', el('div.stat-ico', { html: icon('flame', 22) }), el('div', el('strong', `${stats.streak} day${stats.streak === 1 ? '' : 's'}`), el('small.muted', 'reading streak'))),
@@ -265,15 +265,41 @@ export class Library {
   }
 
   // ---------- profiles ----------
+  /** Change your name and colour (also updates your account and how you appear in spaces). */
+  editMe(onDone) {
+    const COLORS = ['#8b6a45', '#5b7d58', '#a86a6a', '#5a7a9a', '#8a6aa0', '#b08a3e', '#3f7f7a', '#c0703f'];
+    const p = state.profile;
+    let color = p.color;
+    const name = el('input.input', { value: p.name, maxlength: 60, placeholder: 'Your name' });
+    const prev = el('span.avatar.big', { style: { background: color } }, p.name.slice(0, 1).toUpperCase());
+    name.addEventListener('input', () => (prev.textContent = (name.value.trim() || '?').slice(0, 1).toUpperCase()));
+    const sw = el('div.color-row', COLORS.map((c) => el('button.color-sw' + (c === color ? '.on' : ''), { style: { background: c }, title: 'Colour', onclick: (e) => { color = c; prev.style.background = c; sw.querySelectorAll('.color-sw').forEach((b) => b.classList.toggle('on', b === e.currentTarget)); } })));
+    const save = async () => {
+      const n = name.value.trim(); if (!n) { toast('Please type a name'); return false; }
+      p.name = n.slice(0, 60); p.color = color; await db.put('profiles', p);
+      cloud.saveProfile(); toast('Saved'); this.render(); onDone?.();
+    };
+    name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); m.root.querySelector('.btn.primary').click(); } });
+    const m = modal({
+      title: 'Your name',
+      body: el('div.edit-me', el('div.row.gap', prev, el('div.grow', name)), el('label.lbl', 'Colour'), sw,
+        el('p.muted.small', cloud.linked ? 'This is how you appear in your spaces too.' : 'This is the name on this device.')),
+      actions: [{ label: 'Cancel' }, { label: 'Save', primary: true, run: save }],
+    });
+    setTimeout(() => { name.focus(); name.select(); }, 60);
+  }
+
   async profileModal() {
     const all = await profiles();
     const m = modal({
       title: "Who's reading?",
-      body: el('div.profiles',
+      body: el('div.profiles-wrap', el('div.profiles',
         all.map((p) => el('button.profile' + (p.id === state.profile.id ? '.on' : ''), { onclick: async () => { await useProfile(p.id); m.close(); this.render(); toast(`Hello, ${p.name}`); } },
           el('span.avatar.big', { style: { background: p.color } }, p.name.slice(0, 1).toUpperCase()), el('span', p.name))),
         el('button.profile.add', { onclick: async () => { const n = await promptDialog('New reader', { label: 'Each reader gets their own shelf, notes and progress on this device.', placeholder: 'Name' }); if (n?.trim()) { const p = await createProfile(n.trim()); await useProfile(p.id); m.close(); this.render(); } } },
           el('span.avatar.big.ghost', { html: icon('plus', 22) }), el('span', 'Add reader'))),
+        el('div.center', el('button.btn.small', { html: icon('edit', 15) + ` Change ${state.profile.name}’s name or colour`, onclick: () => { m.close(); this.editMe(); } })),
+        cloud.linked ? null : el('p.muted.small.center', 'Each reader here is only on this device. Sign in to use the same name everywhere.')),
     });
   }
 
@@ -294,7 +320,7 @@ export class Library {
         el('section', el('h3', 'Reading'), el('div.row.gap.wrap', num('goal', 5, 600, 'Daily goal (minutes)'), num('wpm', 80, 800, 'Reading speed (words/min)'))),
         el('section', el('h3', 'Reader: ' + state.profile.name),
           el('div.row.gap.wrap',
-            el('button.btn.small', { onclick: async () => { const n = await promptDialog('Rename reader', { value: state.profile.name }); if (n?.trim()) { state.profile.name = n.trim(); await db.put('profiles', state.profile); cloud.saveProfile(); toast('Renamed'); } } }, 'Rename'),
+            el('button.btn.small', { onclick: () => this.editMe() }, 'Change name or colour'),
             el('button.btn.small', { onclick: () => this.profileModal() }, 'Switch or add reader'),
             all.length > 1 ? el('button.btn.small.danger', { onclick: async () => {
               const mine = await listBooks();
