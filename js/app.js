@@ -12,6 +12,7 @@ const app = {
   reader: null,
   async read(id, pos) {
     if (this.reader) return;
+    if ((await (await import('./state.js')).getBook(id))?.logOnly) return this.library.details(id);
     this._pendingPos = pos || null;
     location.hash = '#/read/' + id;
   },

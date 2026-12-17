@@ -9,8 +9,8 @@ import { db } from './db.js';
 import { state, changes, listBooks, getBook, saveBook, deleteBook, annotations, saveAnnot, deleteAnnot, profiles, createProfile, useProfile } from './state.js';
 import { toast, uid } from './util.js';
 
-const STATE_FIELDS = ['pos', 'progress', 'furthest', 'furthestPos', 'lastRead', 'timeRead', 'finished', 'finishedAt', 'prefs', 'rating', 'review', 'favorite', 'reviewedAt', 'chapterTitle'];
-const META_FIELDS = ['title', 'author', 'format', 'size', 'pages', 'chapterLens', 'lang', 'fileName', 'added'];
+const STATE_FIELDS = ['pos', 'progress', 'furthest', 'furthestPos', 'lastRead', 'timeRead', 'finished', 'finishedAt', 'prefs', 'rating', 'review', 'favorite', 'reviewedAt', 'chapterTitle', 'pagesRead'];
+const META_FIELDS = ['title', 'author', 'format', 'size', 'pages', 'chapterLens', 'lang', 'fileName', 'added', 'logOnly', 'totalPages'];
 const MAX_UPLOAD = 50 * 1024 * 1024; // free-plan file limit
 const ts = (iso) => (iso ? new Date(iso).getTime() : 0);
 const iso = (ms) => new Date(ms || Date.now()).toISOString();

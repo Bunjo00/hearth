@@ -1,5 +1,5 @@
 // Library screen: shelves, upload, book details, notebook, settings.
-import { el, $, $$, icon, iconBtn, toast, modal, confirmDialog, promptDialog, pickFile, timeAgo, fmtDuration, fmtBytes, download, safeName, escapeHtml } from './util.js';
+import { el, $, $$, icon, iconBtn, toast, modal, confirmDialog, promptDialog, pickFile, timeAgo, fmtDuration, fmtBytes, download, safeName, escapeHtml, uid } from './util.js';
 import { state, THEMES, setSetting, listBooks, addFiles, getBook, saveBook, deleteBook, getBookFile, annotations, allAnnotations, readingStats, profiles, createProfile, useProfile, currentTheme } from './state.js';
 import { db } from './db.js';
 import { ACCEPT } from './formats.js';
@@ -63,6 +63,7 @@ export class Library {
       el('div.search-wrap', el('span', { html: icon('search', 18) }), search),
       el('div.lib-actions',
         el('button.btn.primary', { onclick: () => this.upload(), html: icon('upload', 18) + '<span>Add books</span>' }),
+        el('button.btn', { title: 'Track a book you’re reading elsewhere (paper, Kindle…) — no file needed', onclick: () => setTimeout(() => this.logBook()), html: icon('edit', 18) + '<span>Log a book</span>' }),
         iconBtn(dark ? 'sun' : 'moon', dark ? 'Light theme' : 'Dark theme', () => { setSetting('theme', dark ? 'paper' : 'dusk'); this.render(); }),
         this._cloudBtn(),
         iconBtn('help', 'How to use Hearth', () => openHelp()),
@@ -93,7 +94,7 @@ export class Library {
     list = list.filter((b) => f === 'all' || (f === 'reading' && b.progress > 0 && !b.finished) || (f === 'unread' && !b.progress && !b.finished) || (f === 'finished' && b.finished) || (f === 'favorites' && b.favorite) || (f === 'rated' && b.rating > 0));
     const sorts = { recent: (a, b) => Math.max(b.lastRead, b.added) - Math.max(a.lastRead, a.added), title: (a, b) => a.title.localeCompare(b.title), author: (a, b) => (a.author || '~').localeCompare(b.author || '~'), progress: (a, b) => b.progress - a.progress, rating: (a, b) => (b.rating || 0) - (a.rating || 0) || a.title.localeCompare(b.title), added: (a, b) => b.added - a.added };
     list.sort(sorts[this.sort] || sorts.recent);
-    const cur = this.books.filter((b) => b.lastRead && !b.finished && !b.kindleOnly).sort((a, b) => b.lastRead - a.lastRead)[0];
+    const cur = this.books.filter((b) => b.lastRead && !b.finished && !b.kindleOnly && !b.logOnly).sort((a, b) => b.lastRead - a.lastRead)[0];
     const nodes = [];
     if (cur && !q && f === 'all') {
       nodes.push(el('section.continue', { onclick: () => this.app.read(cur.id) },
@@ -130,9 +131,10 @@ export class Library {
         el('button.card-more', { title: 'Details', html: icon('more', 18), onclick: (e) => { e.stopPropagation(); this.details(b.id); } })),
       el('div.card-title', b.title), el('div.card-author', b.author || '\u00a0'),
       b.rating ? starsView(b.rating) : null,
-      el('div.card-meta', `${(b.format || '').toUpperCase()} · ${b.finished ? 'Finished' : b.progress ? Math.round(b.progress * 100) + '%' : b.needsFile ? 'in the cloud' : fmtBytes(b.size || 0)}`));
-    card.addEventListener('click', () => this.app.read(b.id));
-    card.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.app.read(b.id); });
+      el('div.card-meta', `${(b.format || '').toUpperCase()} · ${b.finished ? 'Finished' : b.progress ? Math.round(b.progress * 100) + '%' : b.logOnly ? (b.totalPages ? b.totalPages + ' pages' : 'logged') : b.needsFile ? 'in the cloud' : fmtBytes(b.size || 0)}`));
+    const open = () => (b.logOnly ? this.details(b.id) : this.app.read(b.id));
+    card.addEventListener('click', open);
+    card.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(); });
     card.addEventListener('contextmenu', (e) => { e.preventDefault(); this.details(b.id); });
     return card;
   }
@@ -184,7 +186,7 @@ export class Library {
         el('h2', 'No reviews yet'), el('p.muted', 'Open any book\'s details (the ··· on its cover) to give it stars and write a few words. When you finish a book, Hearth will ask how it was.')));
     } else {
       nodes.push(el('div.rv-list', rated.map((b) => el('article.rv-card',
-        el('img.rv-cover', { src: coverUrl(b), alt: '', onclick: () => this.app.read(b.id) }),
+        el('img.rv-cover', { src: coverUrl(b), alt: '', onclick: () => (b.logOnly ? this.details(b.id) : this.app.read(b.id)) }),
         el('div.grow',
           el('div.rv-head', el('div', el('h3', b.title), el('div.muted.small', b.author || '')), b.favorite ? el('span.rv-fav', { title: 'Favourite', html: '♥' }) : null),
           b.rating ? starsView(b.rating, 18) : el('span.muted.small', 'No stars yet'),
@@ -238,6 +240,50 @@ export class Library {
     });
   }
 
+  // ---------- logged books (no file) ----------
+  async logBook() {
+    let cover = null;
+    const img = el('img.d-cover', { alt: '' });
+    const title = el('input.input', { placeholder: 'Title' }), author = el('input.input', { placeholder: 'Author (optional)' });
+    const total = el('input.input', { type: 'number', min: 1, placeholder: 'e.g. 320' }), read = el('input.input', { type: 'number', min: 0, placeholder: '0' });
+    const refresh = async () => { if (!cover?.mine) { cover = await generateCover(title.value || 'Untitled', author.value); img.src = URL.createObjectURL(cover); } };
+    title.addEventListener('change', refresh); author.addEventListener('change', refresh); refresh();
+    const m = modal({
+      title: 'Log a book', wide: true,
+      body: el('div.details',
+        el('div.d-left', img, el('button.btn.small', { onclick: async () => { const [f] = await pickFile('image/*'); if (f) { cover = await normalizeCover(f); cover.mine = true; img.src = URL.createObjectURL(cover); } }, html: icon('image', 16) + ' Use my own cover' })),
+        el('div.d-right',
+          el('p.muted.small', 'For a book you’re reading somewhere else — paper, Kindle, audiobook. Track your progress, rate it and review it here.'),
+          el('label.lbl', 'Title'), title, el('label.lbl', 'Author'), author,
+          el('div.log-pages', el('div', el('label.lbl', 'Pages read'), read), el('div', el('label.lbl', 'Total pages'), total)),
+          el('div.d-actions', el('button.btn.primary', { onclick: async () => {
+            if (!title.value.trim()) { title.focus(); return toast('Give it a title'); }
+            const t = +total.value || 0, r = Math.min(+read.value || 0, t || Infinity);
+            const b = { id: uid(), profileId: state.profile.id, title: title.value.trim(), author: author.value.trim(), format: 'log', logOnly: true, size: 0, cover, coverChanged: !!cover?.mine,
+              totalPages: t, pagesRead: r, progress: t ? r / t : 0, furthest: t ? r / t : 0, finished: !!t && r >= t, finishedAt: t && r >= t ? Date.now() : null,
+              added: Date.now(), lastRead: 0, timeRead: 0, prefs: {}, metaUpdatedAt: Date.now() };
+            await saveBook(b); m.close(); await this.render(); this.details(b.id);
+          } }, 'Add to shelf')))),
+    });
+    setTimeout(() => title.focus(), 50);
+  }
+
+  _pagesEditor(b) {
+    const read = el('input.input', { type: 'number', min: 0, value: b.pagesRead || 0 }), total = el('input.input', { type: 'number', min: 1, value: b.totalPages || '', placeholder: '?' });
+    const bar = el('div', { style: { width: (b.progress * 100).toFixed(1) + '%' } }), pct = el('span.muted.small');
+    const show = () => { pct.textContent = b.totalPages ? `${Math.round(b.progress * 100)}% · ${Math.max(0, b.totalPages - (b.pagesRead || 0))} pages to go` : 'Add the total to see your %'; bar.style.width = (b.progress * 100).toFixed(1) + '%'; };
+    const save = async () => {
+      b.totalPages = Math.max(0, +total.value || 0); b.pagesRead = Math.max(0, Math.min(+read.value || 0, b.totalPages || Infinity)); read.value = b.pagesRead;
+      b.progress = b.totalPages ? b.pagesRead / b.totalPages : 0; b.furthest = Math.max(b.furthest || 0, b.progress);
+      const done = !!b.totalPages && b.pagesRead >= b.totalPages; if (done && !b.finished) { b.finished = true; b.finishedAt = Date.now(); toast('Finished! 🎉 Rate it below'); } else if (!done && b.finished && b.pagesRead) b.finished = false;
+      touchMeta(b); await saveBook(b); show();
+    };
+    read.addEventListener('change', save); total.addEventListener('change', save); show();
+    const step = (n) => el('button.btn.small.ghost', { onclick: () => { read.value = Math.max(0, (+read.value || 0) + n); save(); } }, (n > 0 ? '+' : '') + n);
+    return el('div.log-progress', el('label.lbl', 'Your progress'), el('div.log-pages', el('div', el('label.lbl', 'Pages read'), read), el('div', el('label.lbl', 'of'), total)),
+      el('div.log-steps', step(-10), step(10), step(25), step(50)), el('div.pbar', bar), pct);
+  }
+
   // ---------- details ----------
   async details(id) {
     const b = await getBook(id); const notes = await annotations(id);
@@ -253,6 +299,7 @@ export class Library {
           b.shared ? null : el('button.btn.small.ghost', { onclick: async () => setCover(await generateCover(title.value, author.value)), html: icon('sparkle', 16) + ' Generate cover' })),
         el('div.d-right',
           el('label.lbl', 'Title'), title, el('label.lbl', 'Author'), author,
+          b.logOnly ? this._pagesEditor(b) : null,
           el('label.lbl', 'Your rating & review'), reviewEditor(b),
           el('div.d-stats',
             el('div', el('strong', Math.round(b.progress * 100) + '%'), el('small', 'read')),
@@ -260,13 +307,14 @@ export class Library {
             el('div', el('strong', counts.h), el('small', 'highlights')),
             el('div', el('strong', counts.n + counts.v), el('small', 'notes & voice')),
             el('div', el('strong', counts.bm), el('small', 'bookmarks'))),
-          el('p.muted.small', `${b.format.toUpperCase()} · ${fmtBytes(b.size)}${b.pages ? ` · ${b.pages} pages` : ''} · added ${new Date(b.added).toLocaleDateString()}${b.lastRead ? ` · last read ${timeAgo(b.lastRead)}` : ''}`),
+          b.logOnly ? el('p.muted.small', `Logged book (no file) · added ${new Date(b.added).toLocaleDateString()}${b.finishedAt ? ` · finished ${new Date(b.finishedAt).toLocaleDateString()}` : ''}`) : el('p.muted.small', `${b.format.toUpperCase()} · ${fmtBytes(b.size)}${b.pages ? ` · ${b.pages} pages` : ''} · added ${new Date(b.added).toLocaleDateString()}${b.lastRead ? ` · last read ${timeAgo(b.lastRead)}` : ''}`),
           el('div.d-actions',
-            el('button.btn.small', { onclick: () => { m.close(); this.app.read(b.id); }, html: icon('book', 16) + ' Read' }),
+            b.logOnly ? el('button.btn.small', { onclick: async () => { const [f] = await pickFile(ACCEPT); if (!f) return; m.close(); const [nb] = await addFiles([f]); if (nb) { Object.assign(nb, { rating: b.rating, review: b.review, favorite: b.favorite, reviewedAt: b.reviewedAt, finished: b.finished, finishedAt: b.finishedAt }); if (b.coverChanged) { nb.cover = b.cover; nb.coverChanged = true; } await saveBook(nb); await deleteBook(b.id); toast('File added — your review came with it'); } this.render(); }, html: icon('upload', 16) + ' Add the file' })
+              : el('button.btn.small', { onclick: () => { m.close(); this.app.read(b.id); }, html: icon('book', 16) + ' Read' }),
             el('button.btn.small', { onclick: () => exportNotesMarkdown(b, notes), html: icon('note', 16) + ' Export notes' }),
             el('button.btn.small', { onclick: () => (b.rating || b.review ? shareReview(b) : toast('Rate it or write a few words first')), html: icon('image', 16) + ' Share review' }),
             el('button.btn.small', { onclick: () => backupLibrary([b.id]), html: icon('layers', 16) + ' Share with notes (.zip)' }),
-            el('button.btn.small', { onclick: async () => download(await getBookFile(b.id), b.fileName || safeName(b.title) + '.' + b.format), html: icon('download', 16) + ' Original file' }),
+            b.logOnly ? null : el('button.btn.small', { onclick: async () => download(await getBookFile(b.id), b.fileName || safeName(b.title) + '.' + b.format), html: icon('download', 16) + ' Original file' }),
             el('button.btn.small', { onclick: async () => { b.finished = !b.finished; if (b.finished) b.progress = Math.max(b.progress, 1); await saveBook(b); m.close(); this.render(); }, html: icon('check', 16) + (b.finished ? ' Mark unfinished' : ' Mark finished') }),
             el('button.btn.small', { onclick: async () => { if (await confirmDialog('Start over?', 'Your place, progress and furthest point will be reset. Notes stay.', 'Reset')) { Object.assign(b, { progress: 0, furthest: 0, furthestPos: null, pos: null, finished: false }); await saveBook(b); m.close(); this.render(); } }, html: icon('back', 16) + ' Start over' }),
             b.shared ? null : el('button.btn.small.danger', { onclick: async () => { if (await confirmDialog('Delete this book?', `“${b.title}” and its ${notes.length} notes, highlights and recordings will be removed${cloud.linked ? ' from all your devices and any spaces it’s shared in' : ' from this device'}. This can't be undone.`, 'Delete', true)) { await deleteBook(b.id); m.close(); toast('Book deleted'); this.render(); } }, html: icon('trash', 16) + ' Delete' })),

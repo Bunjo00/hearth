@@ -5,6 +5,7 @@ const SECTIONS = [
   { id: 'start', title: 'Getting started', icon: 'book', body: [
     ['ol', [
       '<b>Add books:</b> tap <b>Add books</b>, or drag files onto the page. EPUB, PDF, Kindle files (MOBI/AZW3 without copy protection), TXT and Markdown all work.',
+      '<b>Log a book:</b> reading a paper book or on Kindle? Tap <b>Log a book</b> to add it without a file — pick your own cover, track pages read, then rate and review it.',
       '<b>Kindle highlights:</b> plug a Kindle into a computer, open <b>documents</b>, and add the file <b>My Clippings.txt</b>. Every highlight and note appears in your Notebook, and moves onto the book when you add it to Hearth.',
       '<b>Open a book:</b> tap its cover. Hearth always remembers where you stopped.',
       '<b>Install it (optional):</b> on a computer, click the install icon in the address bar (Chrome or Edge). On a phone, choose Share or ⋮ → <b>Add to Home Screen</b>.',
