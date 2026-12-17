@@ -83,7 +83,7 @@ Hearth works fully without an account. Signing in (the **Sign in** button in the
 - **Sync**: your books, covers, reading places, highlights, notes, voice notes, ratings and reviews follow you to every device. Books over 50 MB stay on the device they were added on, but their notes and progress still sync.
 - **Spaces**: private groups (for example “Us”). Invite someone by email. Once they sign in with that email and accept, you both see the books you add to the space, each other's progress, stars and reviews, and the notes and highlights of anyone who switches on *Share my notes on this book*.
 
-Accounts and spaces run on a Supabase project (`hearth`). Every table is protected by row-level security: people only ever see their own data, plus what's in spaces they have accepted. The publishable key in `js/config.js` is safe to be public.
+Accounts and spaces run on a Supabase project (`hearth`). Every table is protected by row-level security: people only ever see their own data, plus what's in spaces they have accepted. The publishable key in `js/config.js` is safe to be public. Emails are only used to sign in, confirm the account, reset a password, and match invites. Once an invite is accepted, the email is erased from it, so space members only ever see each other's names. A pending invite's email is visible only to the person who sent it, the space owner, and the person invited.
 
 ## Keyboard
 
