@@ -553,3 +553,4 @@ mark.hl.hl-other { background: transparent; border-bottom: 2px dotted var(--oc, 
 .flip-cast { transform-origin: 0 50%; will-change: transform, opacity; background: linear-gradient(to right, rgba(0,0,0,.4), rgba(0,0,0,0)); opacity: 0; }
 .flip-strip { backface-visibility: visible; }
 .flip-face { will-change: transform; }
+.flip-canvas { contain: layout paint style; }

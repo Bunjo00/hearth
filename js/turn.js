@@ -20,39 +20,17 @@ function syncScroll(view, clone) {
   }
 }
 
-// The text page is turned into ONE picture (an SVG image of the page), so the turning leaf
-// is just slices of that picture moved by the graphics card — smooth even on phones.
-let cssText = null;
-async function appCss() {
-  if (cssText == null) { try { cssText = await (await fetch(new URL('../css/app.css', import.meta.url))).text(); } catch { cssText = ''; } }
-  return cssText;
-}
-const dataUrlCache = new Map();
-async function toDataUrl(src) {
-  if (dataUrlCache.has(src)) return dataUrlCache.get(src);
-  try {
-    const blob = await (await fetch(src)).blob();
-    const url = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(blob); });
-    dataUrlCache.set(src, url); return url;
-  } catch { return ''; }
-}
-async function pictureOf(view, w, h) {
-  const clone = cloneView(view);
-  for (const img of clone.querySelectorAll('img')) { const s = img.getAttribute('src') || ''; if (s.startsWith('blob:')) img.setAttribute('src', await toDataUrl(s)); }
-  for (const im of clone.querySelectorAll('image')) { const s = im.getAttribute('href') || ''; if (s.startsWith('blob:')) im.setAttribute('href', await toDataUrl(s)); }
-  const reader = view.closest('.reader');
-  const vars = (document.documentElement.getAttribute('style') || '') + ';' + (reader?.getAttribute('style') || '');
-  const attrs = reader ? [...reader.attributes].filter((a) => a.name.startsWith('data-')).map((a) => `${a.name}="${a.value.replace(/"/g, '&quot;')}"`).join(' ') : '';
-  const cls = (reader?.className || 'reader') + (document.documentElement.classList.contains('dark') ? ' is-dark' : '');
-  const body = new XMLSerializer().serializeToString(clone);
-  const css = (await appCss()).replace(/<\/style/gi, '');
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><foreignObject x="0" y="0" width="100%" height="100%">` +
-    `<div xmlns="http://www.w3.org/1999/xhtml" class="${cls}" ${attrs} style="${vars.replace(/"/g, "'")};position:relative;inset:auto;width:${w}px;height:${h}px;overflow:hidden;background:transparent;">` +
-    `<style>${css.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</style>${body}</div></foreignObject></svg>`;
-  const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
-  const img = new Image(); img.src = url;
-  await Promise.race([img.decode(), new Promise((_, rej) => setTimeout(() => rej(new Error('slow')), 900))]);
-  return url;
+// A text page is copied as real page content (so it always looks exactly like the page),
+// but trimmed: everything after the visible page is dropped, which keeps the copy light.
+function trimmedClone(view) {
+  const flow = view.querySelector('.fv-flow'), clip = view.querySelector('.fv-clip');
+  const c = cloneView(view);
+  if (!flow || !clip || view.classList.contains('scroll')) return c;
+  const right = clip.getBoundingClientRect().right + 4;
+  const kids = [...flow.children];
+  let cut = kids.findIndex((k) => k.getBoundingClientRect().left > right);
+  if (cut > 0) { const ck = [...c.querySelector('.fv-flow').children]; for (let i = cut; i < ck.length; i++) ck[i].remove(); }
+  return c;
 }
 
 /** Captures what one state of the page looks like, so slices of it can be drawn later. */
@@ -65,12 +43,9 @@ async function captureSide(host, view, isPdf) {
     });
     return { isPdf, pages, bg: pages[0]?.bg || '#fff' };
   }
-  const side = { isPdf, view, bg: getComputedStyle(view).backgroundColor, hostW: hr.width, hostH: hr.height };
-  try { side.pic = await pictureOf(view, hr.width, hr.height); }
-  catch { side.clone = cloneView(view); } // fall back to a live copy if the picture can't be made
-  return side;
+  return { isPdf, view, clone: trimmedClone(view), bg: getComputedStyle(view).backgroundColor, hostW: hr.width, hostH: hr.height };
 }
-function releaseSide(side) { if (side?.pic) setTimeout(() => URL.revokeObjectURL(side.pic), 2000); }
+function releaseSide() {}
 
 /** A rectangular slice [sx, sx+sw] x [sy, sy+sh] (host coordinates) of a captured side. */
 function sliceOf(side, sx, sy, sw, sh) {
@@ -86,9 +61,6 @@ function sliceOf(side, sx, sy, sw, sh) {
       g.drawImage(p.canvas, (x0 - p.x) * kx, (y0 - p.y) * ky, (x1 - x0) * kx, (y1 - y0) * ky, (x0 - sx) * d, (y0 - sy) * d, (x1 - x0) * d, (y1 - y0) * d);
     }
     return c;
-  }
-  if (side.pic) {
-    return el('div.flip-pic', { style: { backgroundImage: `url("${side.pic}")`, backgroundSize: `${side.hostW}px ${side.hostH}px`, backgroundPosition: `${-sx}px ${-sy}px` } });
   }
   const wrap = el('div.flip-canvas', { style: { left: -sx + 'px', top: -sy + 'px', width: side.hostW + 'px', height: side.hostH + 'px' } });
   const c = side.clone.cloneNode(true); wrap.append(c);
@@ -154,7 +126,7 @@ export async function prepareFlip({ host, getView, dir, doStep, spread, isPdf })
   const cast = el('div.flip-cast', { style: { top: region.y + 'px', height: region.h + 'px', left: '0px', width: '140px' } });
   frag.append(cast);
 
-  const N = 8, OV = 1.5;
+  const N = isPdf ? 8 : 6, OV = 1.5;
   const sw = leafW / N;
   const strips = [];
   for (let i = 0; i < N; i++) {
